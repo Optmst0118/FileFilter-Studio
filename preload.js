@@ -1,0 +1,62 @@
+'use strict';
+const { contextBridge, ipcRenderer } = require('electron');
+
+async function unwrap(promise) {
+  const res = await promise;
+  if (!res || !res.ok) throw new Error(res && res.error ? res.error : 'IPC 调用失败');
+  return res.data;
+}
+
+contextBridge.exposeInMainWorld('ff', {
+  snapshot: (view) => unwrap(ipcRenderer.invoke('ff:snapshot', view)),
+  rescan: () => unwrap(ipcRenderer.invoke('ff:rescan')),
+  groups: () => unwrap(ipcRenderer.invoke('ff:groups')),
+  thumbnail: (file) => unwrap(ipcRenderer.invoke('ff:thumbnail', file)),
+  preview: (file) => unwrap(ipcRenderer.invoke('ff:preview', file)),
+  quickLook: (file, version) => unwrap(ipcRenderer.invoke('ff:quick-look', file, version)),
+  folderContext: (options) => unwrap(ipcRenderer.invoke('ff:folder-context', options)),
+  frequent: () => unwrap(ipcRenderer.invoke('ff:frequent')),
+  dock: (visible) => unwrap(ipcRenderer.invoke('ff:dock', visible)),
+  folderChildren: (folder) => unwrap(ipcRenderer.invoke('ff:folder-children', folder)),
+  fileContext: (options) => unwrap(ipcRenderer.invoke('ff:file-context', options)),
+  downloadCloud: (file) => unwrap(ipcRenderer.invoke('ff:cloud-download', file)),
+  prepareCloudPreview: (payload) => unwrap(ipcRenderer.invoke('ff:cloud-preview', payload)),
+  moveCloudFile: (payload) => unwrap(ipcRenderer.invoke('ff:cloud-move', payload)),
+  dueContext: (options) => unwrap(ipcRenderer.invoke('ff:due-context', options)),
+  reviewFile: (payload) => unwrap(ipcRenderer.invoke('ff:review-file', payload)),
+  setTheme: (source) => unwrap(ipcRenderer.invoke('ff:set-theme', source)),
+  syncSettings: (view) => unwrap(ipcRenderer.invoke('ff:native-settings', view)),
+  assign: (payload) => unwrap(ipcRenderer.invoke('ff:assign', payload)),
+  acceptSuggestion: (payload) => unwrap(ipcRenderer.invoke('ff:accept-suggestion', payload)),
+  assignAll: (source, selected) => unwrap(ipcRenderer.invoke('ff:assignAll', source, selected)),
+  trash: (paths) => unwrap(ipcRenderer.invoke('ff:trash', paths)),
+  mkdir: (payload) => unwrap(ipcRenderer.invoke('ff:mkdir', payload)),
+  pickDir: () => unwrap(ipcRenderer.invoke('ff:pick-dir')),
+  archivePreview: (source) => unwrap(ipcRenderer.invoke('ff:archive-preview', source)),
+  archiveConfirm: (token) => unwrap(ipcRenderer.invoke('ff:archive-confirm', token)),
+  archiveMatched: (expected) => unwrap(ipcRenderer.invoke('ff:archive-matched', expected)),
+  archiveCancel: (token) => unwrap(ipcRenderer.invoke('ff:archive-cancel', token)),
+  receiptDetail: (file) => unwrap(ipcRenderer.invoke('ff:receipt-detail', file)),
+  rollback: (file, item) => unwrap(ipcRenderer.invoke('ff:rollback', file, item)),
+  rebuildSyllabus: () => unwrap(ipcRenderer.invoke('ff:syllabus-rebuild')),
+  explain: (p) => unwrap(ipcRenderer.invoke('ff:explain', p)),
+  maintenance: (apply) => unwrap(ipcRenderer.invoke('ff:maintenance', apply)),
+  addWatch: () => unwrap(ipcRenderer.invoke('ff:watch-add')),
+  removeWatch: (dir) => unwrap(ipcRenderer.invoke('ff:watch-remove', dir)),
+  saveSetting: (patch) => unwrap(ipcRenderer.invoke('ff:save-setting', patch)),
+  clearCache: () => unwrap(ipcRenderer.invoke('ff:clear-cache')),
+  reveal: (p) => unwrap(ipcRenderer.invoke('ff:reveal', p)),
+  openPath: (p) => unwrap(ipcRenderer.invoke('ff:open-path', p)),
+  login: (enable) => unwrap(ipcRenderer.invoke('ff:login', enable)),
+  openPrivacy: (which) => unwrap(ipcRenderer.invoke('ff:open-settings', which)),
+  openLogs: () => unwrap(ipcRenderer.invoke('ff:open-logs')),
+  rendererError: () => unwrap(ipcRenderer.invoke('ff:renderer-error')),
+  onBackgroundError: (cb) => ipcRenderer.on('ff:background-error', (_e, error) => cb(error)),
+  onProgress: (cb) => ipcRenderer.on('ff:progress', (_e, p) => cb(p)),
+  onArchiveMoved: (cb) => ipcRenderer.on('ff:archive-moved', (_e, result) => cb(result)),
+  onScan: (cb) => ipcRenderer.on('ff:scanning', (_e, busy) => cb(busy)),
+  onNavigate: (cb) => ipcRenderer.on('ff:navigate', (_e, view) => cb(view)),
+  onSettingsAction: (cb) => ipcRenderer.on('ff:settings-action', (_e, action) => cb(action)),
+  onChange: (cb) => ipcRenderer.on('ff:changed', () => cb()),
+  onTheme: (cb) => ipcRenderer.on('ff:theme', (_e, dark) => cb(dark)),
+});

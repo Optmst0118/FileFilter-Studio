@@ -1,0 +1,87 @@
+@property --continuous-radius {
+  syntax: '<length>';
+  inherits: false;
+  initial-value: 0px;
+}
+
+:root {
+  --radius-window: 29px;
+  --sidebar-inset: 10px;
+  --radius-panel: 31px;
+  --radius-card: 23px;
+  --hardware-inset: 9px;
+  --hardware-recess-radius: calc(var(--radius-panel) - var(--hardware-inset) - 1px);
+}
+
+body { background: transparent; }
+.sidebar { padding-inline: var(--sidebar-inset); padding-bottom: var(--sidebar-inset); }
+.window {
+  --continuous-radius: var(--radius-window);
+  clip-path: var(--window-outline, none);
+  background: var(--canvas);
+}
+.sheet::backdrop { clip-path: var(--window-outline, none); }
+
+:is(.instrument, .workbench-shell, .flow-source, .folder-tree, .settings-card, .sheet) {
+  --continuous-radius: var(--radius-panel);
+}
+.flow-source { --continuous-radius: 34px; }
+:is(.action-bay, .workbench-shell) { padding: var(--hardware-inset); }
+:is(.instrument-screen, .hardware-keybed, .workbench-recess) { --continuous-radius: var(--hardware-recess-radius); }
+.hardware-keybed { --keybed-inset: 3px; padding: var(--keybed-inset); }
+.hardware-keybed .hardware-key { --continuous-radius: calc(var(--hardware-recess-radius) - var(--keybed-inset)); }
+.control-deck { filter: drop-shadow(0 5px 8px #0003); }
+
+:is(.flow-target, .flow-pending, .flow-flight, .notice) { --continuous-radius: var(--radius-card); }
+.flow-file-drawer { --continuous-radius: var(--hardware-recess-radius); }
+.folder-list button { --continuous-radius: 14px; }
+:is(.button, .icon-button, .search-box, .sidebar button, .segmented, .file-row, .file-glyph, .preview-media,
+  .insight-rank, .screen-file, .course-row summary, .setting-row input, .flow-folder-field) {
+  --continuous-radius: 11px;
+}
+.search-box { --continuous-radius: clamp(10px, calc(var(--radius-window) - var(--window-inset)), 16px); }
+:is(.segmented button, .folder-tile, .drop-target, .chip, .source-control, .text-switch button,
+  .child-folder, .learned-pill, .candidate-used) { --continuous-radius: 8px; }
+:is(.chart-track, .rank-track, .rank-track i, .metric-track, .metric-track i, .evidence-score > div,
+  .dial-cap > i) { --continuous-radius: 5px; }
+:is(.setting-row input[role="switch"], .toolbar .button.primary) { --continuous-radius: 20px; }
+.sidebar .sidebar-bottom button, .sidebar-toggle.icon-button { --continuous-radius: 0px; }
+
+:root .continuous-corner {
+  border-radius: 0 !important;
+  clip-path: var(--continuous-outline, none);
+}
+
+:is(.instrument, .instrument-screen, .workbench-shell, .workbench-recess, .flow-source, .flow-target, .flow-pending) { position: relative; }
+:where(.continuous-rim) { position: relative; }
+:is(.instrument, .workbench-shell) { --rim-color: #adb0ad9c; box-shadow: none; }
+:is(.instrument-screen, .workbench-recess, .flow-file-drawer) { --rim-color: #575c57; }
+.hardware-keybed { --rim-color: #737772; }
+.hardware-key { --rim-color: #c6cbc3; }
+.flow-source, .flow-target, .flow-pending, .folder-tree { --rim-color: var(--face-edge); }
+:is(.flow-source, .flow-target, .flow-pending):is(:hover, .drag-over, [aria-pressed="true"]) { --rim-color: var(--rim-active, var(--quiet)); }
+.flow-source[data-route-highlight], .flow-target-row[data-route-highlight] > .flow-target,
+.flow-pending[data-route-highlight] { --rim-color: #ffb47d; }
+:is(.sheet, .notice, .button, .icon-button, .folder-list button, .flow-folder-field) { --rim-color: var(--line-strong); }
+.button.primary { --rim-color: var(--blue-fill); }
+:is(.icon-button.small, .segmented button, .search-box, .drop-target, .insight-rank, .file-row) { --rim-color: transparent; }
+:is(.segmented button[aria-pressed="true"], .insight-rank[aria-pressed="true"]) { --rim-color: var(--line); }
+.file-row[aria-selected="true"] { --rim-color: var(--selection-line); }
+:is(.search-box:focus-within, .drop-target:is(:hover, .drag-over), .continuous-rim:focus-visible) { --rim-color: var(--blue); }
+.screen-file:focus-visible { --rim-color: #f4bd98; outline: none; }
+
+:root .continuous-rim { border-color: transparent; }
+.continuous-rim::before {
+  --continuous-layer-inset: inherit;
+  content: "";
+  position: absolute;
+  z-index: 3;
+  inset: var(--continuous-layer-inset, 0);
+  pointer-events: none;
+  background: var(--rim-color);
+  mask-image: var(--continuous-stroke, none);
+  mask-size: 100% 100%;
+  mask-repeat: no-repeat;
+}
+
+:is(.sidebar-bottom button, .hardware-key, .flow-source, .flow-target, .flow-pending):focus-visible { outline-offset: -4px; }

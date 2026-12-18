@@ -1,0 +1,197 @@
+:root {
+  --hardware-orange: #fc7023;
+  --metal-top: #c9cbc7;
+  --metal-recess: #292a2b;
+  --metal-bevel: inset 0 1px #ffffffe0, inset 0 -1px #565c5652;
+  --metal-surface: linear-gradient(151deg, #d9dad6, #bcbfbc);
+  --metal-pressed-surface: linear-gradient(148deg, #252626, #1f2020);
+  --key-surface: linear-gradient(158deg, #f1f1ed, #d7dad6);
+  --dial-surface: radial-gradient(circle at 60% 25%, #ededeb, #ccd0cc 82%);
+  --hardware-release: 180ms cubic-bezier(.2,.88,.28,1.12);
+}
+
+.workbench-mode {
+  min-width: 0;
+  min-height: 0;
+  display: grid;
+  grid-template-rows: minmax(0, 1fr);
+  padding: 8px var(--inbox-gutter);
+}
+
+.workbench-shell {
+  display: grid;
+  min-width: 0;
+  min-height: 0;
+  grid-template-rows: minmax(0, 1fr);
+}
+
+:is(.instrument, .workbench-shell) {
+  --rim-width: 1.25;
+  border: 1px solid #abadab;
+  background: #c6c8c5 var(--metal-surface) center / 100% 100%;
+}
+
+:is(.instrument-screen, .workbench-recess, .flow-file-drawer) {
+  --rim-width: 1.25;
+  border: 1px solid #50534f;
+  background: #232424 var(--metal-pressed-surface) center / 100% 100%;
+  box-shadow: inset 0 1px 3px #0204038f;
+}
+
+.workbench-recess {
+  color-scheme: dark;
+  --ink: #f4f4f3;
+  --muted: #c7c7c6;
+  --quiet: #b3b3b0;
+  --line: #ffffff20;
+  --line-strong: #ffffff39;
+  --blue: #b3cdf7;
+  --blue-fill: #b4cef5;
+  --on-blue: #172338;
+  --hover: #ffffff12;
+  --selection: #38485e;
+  --selection-line: #738fb7;
+  --subtle: #ffffff10;
+  --surface: #282a2d;
+  --raised: #3d3f43;
+  --amber: #ffc087;
+  --red: #ffaa9e;
+  color: var(--ink);
+}
+
+.flow-recess {
+  --anodized-graphite: linear-gradient(154deg, #696b6e, #505357);
+  --anodized-loaded: linear-gradient(154deg, #74767a, #595c60);
+  --anodized-source: linear-gradient(152deg, #ff8c45, var(--hardware-orange) 48%, #de5010);
+  --anodized-trash: linear-gradient(154deg, #aa554d, #873e37);
+}
+.flow-recess :is(.flow-source, .flow-target, .flow-pending, .folder-tree),
+.flow-recess .flow-target-row.drag-over .flow-target {
+  --face: var(--anodized-graphite);
+  --face-edge: #929497a6;
+  --rim-width: 1.25;
+  background: #535558 var(--face) center / 100% 100%;
+  box-shadow: inset 0 1px #faffff3b, inset 0 -1px #090a0c7a;
+  color: var(--ink);
+}
+.flow-recess .flow-target-row[data-loaded] .flow-target { --face: var(--anodized-loaded); }
+.flow-recess .flow-source {
+  --face: var(--anodized-source);
+  --face-edge: #ff9d5e;
+  --rim-active: #ffbe8d;
+  color: #2c170d;
+}
+.flow-recess .flow-source :is(.flow-source-label, .flow-source-icon) { color: inherit; }
+.flow-recess .flow-trash { --face: var(--anodized-trash); --face-edge: #ef9f9791; }
+.flow-recess :is(.flow-source, .flow-pending, .flow-target):is(:hover, [aria-pressed="true"]) {
+  box-shadow: inset 0 1px #fff8f361, inset 0 -1px #090a0c78, inset 0 0 0 100px #fff4eb09;
+}
+.flow-recess :is(.flow-source, .flow-pending, .flow-target):is(:active, [data-metal-pressed], .drag-over),
+.flow-recess .flow-target-row.drag-over .flow-target {
+  box-shadow: inset 0 1px 3px #0006, inset 0 -1px #ffd8bd43;
+}
+.flow-recess :is(.flow-pending, .flow-screen-arrow, .flow-target-icon) { color: #f4f4f3; }
+.flow-recess .flow-target-copy small { color: #f0f0ee; }
+.flow-recess .flow-trash.drag-over { --rim-color: #ffae9f; }
+.flow-recess .child-folder:is(:hover, .drag-over) { background: var(--hover); }
+.flow-recess .flow-screen-arrow[aria-pressed="true"] { background: var(--hover); }
+
+@property --continuous-layer-inset {
+  syntax: "*";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --continuous-layer-width {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+@property --continuous-layer-height {
+  syntax: "<length>";
+  inherits: false;
+  initial-value: 0px;
+}
+
+/* Light stays under each surface's own content and follows its outline. */
+:where(.hardware-keybed:has(> .metal-light)) { position: relative; }
+:where(:has(> .metal-light)) { isolation: isolate; }
+.metal-light {
+  --continuous-layer-inset: inherit;
+  --continuous-layer-width: inherit;
+  --continuous-layer-height: inherit;
+  display: none;
+  position: absolute;
+  z-index: -1;
+  inset: var(--continuous-layer-inset, 0);
+  width: calc(100% + var(--continuous-layer-width, 0px));
+  height: calc(100% + var(--continuous-layer-height, 0px));
+  pointer-events: none;
+  border-radius: inherit;
+}
+:root[data-metal-renderer="webgl2"] .metal-light { display: block; }
+
+/* Shared macOS control surfaces */
+:root :is(.glass-segments, .source-control, .search-box) {
+  border-radius: 999px;
+  background: color-mix(in srgb, var(--subtle) 78%, transparent);
+  border: 1px solid color-mix(in srgb, var(--ink) 9%, transparent);
+  box-shadow: inset 0 1px 0 #ffffff0a;
+  backdrop-filter: saturate(140%) blur(16px);
+}
+:root .glass-segments { gap: 0; padding: 2px; grid-auto-columns: auto; }
+:root .glass-segments button {
+  padding: 0 13px; min-height: 27px; font-size: 12px; font-weight: 500;
+  transition: color .15s ease, background-color .15s ease;
+}
+:root .glass-segments button[aria-pressed="true"] {
+  font-weight: 600;
+  background: color-mix(in srgb, var(--raised) 84%, var(--ink) 5%);
+  box-shadow: 0 1px 3px #0002, inset 0 1px 0 #ffffff14;
+  border-color: transparent;
+}
+:root .search-box { padding-inline: 11px; }
+:root .source-control { padding-inline: 10px; }
+:root :is(.search-box, .source-control):focus-within {
+  outline: 2px solid color-mix(in srgb, var(--blue) 65%, transparent); outline-offset: 1px;
+}
+@media (prefers-reduced-transparency: reduce) {
+  :root :is(.glass-segments, .source-control, .search-box) { backdrop-filter: none; background: var(--subtle); }
+}
+@media (prefers-reduced-motion: reduce) {
+  :root .glass-segments button { transition: none; }
+}
+
+/* List and flow share the recessed display and graphite destination finish. */
+#list-mode .inbox-content {
+  --selection: #493729; --selection-line: #ff9b5d; --blue: #ffaf78;
+  --blue-fill: #ff924f; --on-blue: #28180e;
+}
+#list-mode .file-row { --continuous-radius: 16px; gap: 12px; }
+#list-mode .file-row[aria-selected="true"] {
+  background: linear-gradient(100deg, #553c2b, #38302b);
+  --rim-color: #ffa364a3;
+}
+#list-mode .file-row + .file-row::after { display: none; }
+#list-mode .file-glyph:has(.i-cloud) { color: var(--muted); background: transparent; }
+#list-mode .inspector { padding-block: 15px; border-color: #ffffff14; scrollbar-width: none; }
+#list-mode .inspector-section { border: 0; padding: 0; margin-top: 18px; gap: 6px; }
+#list-mode .section-label { color: var(--muted); font-size: 11px; font-weight: 550; }
+#list-mode .inspector-tools { gap: 4px; flex-wrap: wrap; margin-top: 12px; }
+#list-mode :is(.inspector-tools, .inspector-actions) button {
+  border-radius: 999px; border: 0; box-shadow: none;
+}
+#list-mode :is(.inspector-tools, .inspector-actions) .icon-button {
+  background: #ffffff0e; width: 30px; height: 30px; min-height: 30px; color: var(--muted);
+}
+#list-mode .inspector-tools .trash-action { color: #ffa297; }
+#list-mode :is(.inspector-tools, .inspector-actions) .icon-button:hover { background: #ffffff23; color: white; }
+#list-mode .inspector-actions .primary { background: var(--blue-fill); color: var(--on-blue); padding-inline: 14px; }
+#list-mode :is(.drop-target,.folder-tile) {
+  --continuous-radius: 14px; --rim-color: #ffffff25;
+  min-height: 40px; padding: 7px 11px; gap: 9px;
+  background: linear-gradient(154deg,#585a5d,#444649);
+  color: var(--ink); font-weight: 550;
+}
+#list-mode :is(.drop-target,.folder-tile) .symbol { color: inherit; }
+#list-mode :is(.drop-target,.folder-tile):is(:hover,:focus-visible) { --rim-color: #ffac71; }
+#list-mode :is(.drop-target,.folder-tile).drag-over { background: #ff964f; color: #241509; }

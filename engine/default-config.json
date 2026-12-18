@@ -1,0 +1,148 @@
+{
+  "version": 1,
+  "description": "Local file routing",
+  "watch_dirs": [
+    "~/Downloads"
+  ],
+  "staging_days": 7,
+  "staging_warn_count": 50,
+  "min_age_seconds": 30,
+  "paths": {
+    "workspace": "~/Documents/FileFilter/Workspace",
+    "library": "~/Documents/FileFilter/Library",
+    "inbox": "~/Documents/FileFilter/Inbox",
+    "receipts": "~/Documents/FileFilter/Receipts",
+    "onedrive": "~/Documents/FileFilter/Collections"
+  },
+  "guards": {
+    "skip_ext": [
+      ".download",
+      ".crdownload",
+      ".part",
+      ".partial",
+      ".opdownload",
+      ".tmp",
+      ".DS_Store"
+    ],
+    "skip_suffix": [
+      ".app",
+      ".photoslibrary",
+      ".logicx",
+      ".band",
+      ".fcpbundle",
+      ".lrdata",
+      ".catalog"
+    ],
+    "skip_names": [
+      ".DS_Store",
+      "Icon\r"
+    ],
+    "skip_size_zero_recent": true,
+    "protect_ext": [
+      ".json",
+      ".safetensors",
+      ".onnx",
+      ".ckpt",
+      ".pth",
+      ".h5",
+      ".model",
+      ".gguf",
+      ".tiktoken"
+    ],
+    "protect_names": [
+      "vocab.txt",
+      "merges.txt",
+      "pytorch_model.bin",
+      "tokenizer.model",
+      "added_tokens.json",
+      "training_args.bin",
+      "sentence_bert_config.json",
+      "special_tokens_map.json",
+      "tokenizer_config.json",
+      "modules.json",
+      "config_sentence_transformers.json"
+    ],
+    "protect_big_ext": [
+      ".bin",
+      ".pt",
+      ".pkl"
+    ],
+    "protect_big_bytes": 2097152
+  },
+  "default_dest": "{inbox}/Unsorted",
+  "rules": [
+    {
+      "id": "Images",
+      "priority": 1,
+      "match": {
+        "ext": [
+          "png",
+          "jpg",
+          "jpeg",
+          "webp",
+          "heic"
+        ]
+      },
+      "dest": "{library}/Images"
+    },
+    {
+      "id": "Audio",
+      "priority": 2,
+      "match": {
+        "ext": [
+          "mp3",
+          "wav",
+          "flac",
+          "m4a"
+        ]
+      },
+      "dest": "{library}/Audio"
+    },
+    {
+      "id": "Video",
+      "priority": 3,
+      "match": {
+        "ext": [
+          "mp4",
+          "mov",
+          "mkv"
+        ]
+      },
+      "dest": "{library}/Video"
+    },
+    {
+      "id": "Models",
+      "priority": 4,
+      "match": {
+        "ext": [
+          "stl",
+          "step",
+          "obj"
+        ]
+      },
+      "dest": "{library}/Models"
+    }
+  ],
+  "courses": {},
+  "topics": [],
+  "maintenance": {
+    "empty_dir_min_age_days": 7,
+    "dsstore_cleanup": true,
+    "depth_warn": 5,
+    "weekly_duplicate_scan": true,
+    "staging_to_cloud_after_days": 30
+  },
+  "tick_seconds": 60,
+  "content_match": true,
+  "match_threshold": 6.0,
+  "semantic": {
+    "enabled": true,
+    "auto_sim": 0.4,
+    "auto_margin": 1.3,
+    "strict_sim": 0.36,
+    "strict_margin": 1.8,
+    "suggest_sim": 0.3,
+    "suggest_margin": 1.15
+  },
+  "auto_archive": false
+}

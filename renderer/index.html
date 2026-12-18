@@ -1,0 +1,231 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy"
+        content="default-src 'self'; img-src 'self' data:; media-src 'self' file:; style-src 'self' 'unsafe-inline'; script-src 'self';">
+  <title>FileFilter</title>
+  <script src="theme.js"></script>
+  <link rel="stylesheet" href="styles.css">
+  <link rel="stylesheet" href="flow.css">
+  <link rel="stylesheet" href="metal.css">
+  <link rel="stylesheet" href="hardware.css">
+  <link rel="stylesheet" href="corners.css">
+  <script src="corners.js" defer></script>
+  <script src="render-metal.js" defer></script>
+  <script src="views.js" defer></script>
+  <script src="insights.js" defer></script>
+  <script src="thumbnails.js" defer></script>
+  <script src="flow.js" defer></script>
+  <script src="folder-tree.js" defer></script>
+  <script src="hardware.js" defer></script>
+  <script src="native-settings.js" defer></script>
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <div class="window">
+    <div class="window-titlebar">
+      <button type="button" id="sidebar-toggle" class="icon-button sidebar-toggle"
+              aria-controls="sidebar" aria-expanded="true" aria-label="隐藏侧边栏" title="隐藏侧边栏">
+        <span class="sidebar-symbol" aria-hidden="true"></span>
+      </button>
+    </div>
+    <aside id="sidebar" class="sidebar">
+      <div class="sidebar-handle"></div>
+      <nav class="navigation" aria-label="导航">
+        <button type="button" data-view="inbox" aria-current="page">
+          <span class="symbol i-inbox" aria-hidden="true"></span><span>收件箱</span>
+        </button>
+        <button type="button" data-view="recognition">
+          <span class="symbol i-recognition" aria-hidden="true"></span><span>识别</span>
+        </button>
+        <button type="button" data-view="activity">
+          <span class="symbol i-activity" aria-hidden="true"></span><span>归档记录</span>
+        </button>
+      </nav>
+      <div class="sidebar-bottom">
+        <button type="button" data-view="settings" aria-label="设置" title="设置">
+          <span class="symbol i-settings" aria-hidden="true"></span>
+        </button>
+      </div>
+    </aside>
+
+    <main class="main">
+      <header class="toolbar">
+        <div class="toolbar-title">
+          <div id="home-brand" class="home-brand">
+            <span class="symbol i-funnel" aria-hidden="true"></span><h1 id="title">FileFilter</h1>
+          </div>
+          <div id="activity-nav" hidden></div>
+        </div>
+        <div class="toolbar-controls">
+          <span id="status" role="status" class="toolbar-status" hidden></span>
+          <button type="button" id="diagnostics" data-action="logs" class="icon-button"
+                  title="查看日志" aria-label="查看日志" hidden>
+            <span class="symbol i-warning" aria-hidden="true"></span>
+          </button>
+          <button type="button" class="icon-button toolbar-refresh" data-action="refresh" title="重新扫描 (⌘R)" aria-label="重新扫描">
+            <span class="symbol i-refresh" aria-hidden="true"></span>
+          </button>
+          <label id="search-box" class="search-box">
+            <span class="symbol i-search" aria-hidden="true"></span>
+            <input id="search" type="search" placeholder="搜索文件" aria-label="搜索文件" autocomplete="off">
+          </label>
+
+        </div>
+        <progress id="progress" class="progress" aria-label="处理进度" hidden></progress>
+      </header>
+
+      <section id="inbox" class="page inbox-page" aria-labelledby="title">
+        <div id="flow-mode" class="flow-mode workbench-mode">
+          <div class="flow-chassis workbench-shell">
+            <div class="flow-recess workbench-recess">
+              <div id="flow-board" class="flow-board">
+                <div id="flow-world" class="flow-world">
+                  <div class="flow-heading">
+                    <div class="flow-heading-source">
+                      <h2 id="flow-source-heading">来源</h2>
+                      <button type="button" id="flow-all-sources" data-action="flow-all-sources" aria-pressed="true" hidden>全部来源</button>
+                    </div>
+                    <div class="flow-heading-target">
+                      <h2>归档去向</h2>
+                      <button type="button" id="flow-info" class="icon-button small" title="流带宽度按文件数量 60% 和总体积 40% 计算"
+                              aria-label="流带宽度按文件数量 60% 和总体积 40% 计算"><span class="symbol i-info" aria-hidden="true"></span></button>
+                      <div class="flow-target-actions">
+                        <button type="button" id="frequent-button" class="icon-button small" data-action="frequent" aria-controls="folder-tree" aria-expanded="false" title="常用去向 · 近 30 天" aria-label="常用去向"><span class="symbol i-clock" aria-hidden="true"></span></button>
+                        <button type="button" class="icon-button small" data-action="flow-create" data-flow-drop="create" title="新建文件夹" aria-label="新建文件夹"><span class="symbol i-folder-plus" aria-hidden="true"></span></button>
+                        <button type="button" class="icon-button small" data-action="flow-pick" data-flow-drop="pick" title="选择其他位置" aria-label="选择其他位置"><span class="symbol i-open" aria-hidden="true"></span></button>
+                      </div>
+                    </div>
+                  </div>
+                  <div id="flow-stage" class="flow-stage">
+                    <svg id="flow-ribbons" class="flow-ribbons" aria-hidden="true"></svg>
+                    <svg id="flow-particles" class="flow-ribbons flow-particles" aria-hidden="true"></svg>
+                    <div id="flow-origin"></div>
+                    <div class="flow-target-bank">
+                      <div id="flow-destinations" class="flow-destinations"></div>
+                      <button type="button" class="flow-target flow-trash" data-action="flow-trash" data-flow-drop="trash"
+                              title="将文件拖入废纸篓" aria-label="回收站">
+                        <span class="flow-target-icon"><span class="symbol i-trash" aria-hidden="true"></span></span>
+                        <strong>回收站</strong>
+                      </button>
+                    </div>
+                    <section id="folder-tree" class="folder-tree" aria-label="子文件夹" hidden></section>
+                    <aside id="flow-file-drawer" class="flow-file-drawer" aria-labelledby="flow-file-title" inert>
+                      <header>
+                        <h3 id="flow-file-title"></h3>
+                        <span id="flow-file-count" aria-live="polite"></span>
+                        <button type="button" class="icon-button small" data-action="flow-open-folder" aria-label="在 Finder 中打开文件夹" title="在 Finder 中打开">
+                          <span class="symbol i-finder" aria-hidden="true"></span>
+                        </button>
+                        <button type="button" class="icon-button small" data-action="flow-close-files" aria-label="关闭待归档文件列表" title="关闭">
+                          <span class="symbol i-close" aria-hidden="true"></span>
+                        </button>
+                        <code id="flow-file-path" class="flow-file-path"></code>
+                      </header>
+                      <div id="flow-file-list" class="flow-file-list" role="group" aria-label="待归档文件"></div>
+                    </aside>
+                    <div id="flow-message" class="empty flow-message" hidden></div>
+                  </div>
+                </div>
+                <button type="button" id="flow-reset-view" class="icon-button small" title="重置画板" aria-label="重置画板" hidden>
+                  <span class="symbol i-refresh" aria-hidden="true"></span>
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>
+        <div id="list-mode" class="workbench-mode" hidden>
+          <div class="workbench-shell">
+            <div class="inbox-content workbench-recess">
+              <div class="file-browser">
+                <div id="file-list" class="file-list" role="listbox" aria-multiselectable="true" aria-label="收件箱文件" tabindex="0">
+                  <div id="list-height" class="list-height" role="presentation">
+                    <div id="file-rows" class="file-rows" role="presentation"></div>
+                  </div>
+                </div>
+                <div id="list-empty" class="empty"></div>
+              </div>
+              <aside id="inspector" class="inspector" aria-label="文件详情"></aside>
+            </div>
+          </div>
+        </div>
+        <div class="inbox-controls">
+          <section class="control-deck" aria-label="文件整理控件">
+            <div class="instrument selector-bay">
+              <div id="filters" class="dial-labels" aria-label="文件状态">
+                <button type="button" data-filter="active" aria-pressed="true">全部</button>
+                <button type="button" data-filter="pending" aria-pressed="false">待整理</button>
+                <button type="button" data-filter="due" aria-pressed="false">已到期</button>
+              </div>
+              <div id="filter-dial" class="dial" role="slider" tabindex="0"
+                   aria-label="文件状态旋钮" aria-valuemin="0" aria-valuemax="2" aria-valuenow="0" aria-valuetext="全部">
+                <span class="dial-cap" aria-hidden="true"><i></i><span class="symbol i-filter"></span></span>
+              </div>
+            </div>
+            <div class="instrument action-bay">
+              <div class="instrument-screen">
+                <div class="screen-readout">
+                  <span id="screen-count" class="screen-count">—</span><span id="screen-folder" hidden></span>
+                  <label id="source-control" class="source-control" hidden>
+                    <span class="symbol i-folder" aria-hidden="true"></span>
+                    <select id="watch-source" aria-label="选择收件箱来源"></select>
+                    <span class="symbol i-chevron" aria-hidden="true"></span>
+                  </label>
+                </div>
+                <div class="screen-routes">
+                  <div id="screen-files" class="screen-files" role="group" aria-label="文件"></div>
+                </div>
+              </div>
+              <div class="instrument-controls">
+                <div class="hardware-keybed" aria-label="收件箱操作">
+                  <button type="button" class="hardware-key button" data-action="assign-all" id="assign-all" title="手动采纳建议" disabled>
+                    <span class="symbol i-check" aria-hidden="true"></span><span>采纳建议</span>
+                  </button>
+                  <button type="button" class="hardware-key button archive-key" data-action="archive-matched" id="archive-matched-button"
+                          title="立即归档已有去向的文件，无需等待暂存到期" disabled>
+                    <span class="symbol i-archive" aria-hidden="true"></span><span id="archive-matched-label">一键归档</span>
+                  </button>
+                  <button type="button" class="hardware-key button" data-mode="flow" aria-pressed="true" aria-label="流向" title="流向"><span class="symbol i-flow" aria-hidden="true"></span><span>流向</span></button>
+                  <button type="button" class="hardware-key button" data-mode="list" aria-pressed="false" aria-label="列表" title="列表"><span class="symbol i-list" aria-hidden="true"></span><span>列表</span></button>
+                </div>
+                <div class="instrument-switches">
+                  <button type="button" id="flow-motion" class="particle-switch" role="switch" aria-checked="true"
+                          aria-label="流动光点" title="流动光点">
+                    <span class="particle-track" aria-hidden="true">
+                      <span class="particle-slider"><span class="particle-thumb"></span></span>
+                    </span>
+                  </button>
+                  <button type="button" class="icon-button small" data-action="toggle-skipped" id="show-skipped"
+                          title="显示已跳过的文件" aria-label="显示已跳过的文件" aria-pressed="false" hidden>
+                    <span class="symbol i-filter" aria-hidden="true"></span>
+                  </button>
+                </div>
+              </div>
+            </div>
+          </section>
+        </div>
+      </section>
+      <section id="recognition" class="page scroll-page" aria-label="识别" hidden>
+        <div class="page-body">
+          <div id="recognition-summary"></div>
+          <div id="recognition-channels"></div>
+          <div id="semantic-insights"></div>
+          <div id="course-library"></div>
+        </div>
+      </section>
+      <section id="activity" class="page scroll-page" aria-label="归档记录" hidden>
+        <div class="page-body"><div id="activity-body"></div></div>
+      </section>
+      <section id="settings" class="page scroll-page" aria-label="设置" hidden>
+        <div id="settings-body" class="page-body settings-body"></div>
+      </section>
+
+    </main>
+    <svg id="drag-connection" aria-hidden="true" hidden><path></path><circle r="4"></circle></svg>
+  </div>
+  <dialog id="sheet" class="sheet" aria-labelledby="sheet-title"></dialog>
+  <div id="notice" class="notice" role="status" hidden></div>
+</body>
+</html>

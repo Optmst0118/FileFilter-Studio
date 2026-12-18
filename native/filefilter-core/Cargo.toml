@@ -1,0 +1,34 @@
+[package]
+name = "filefilter-core"
+version = "0.1.0"
+edition = "2024"
+
+[dependencies]
+futures = "0.3"
+libc = "0.2"
+libloading = "0.9"
+onnxruntime-sys = { version = "0.0.14", features = ["disable-sys-build-script"] }
+tokenizers = { version = "0.22.2", default-features = false, features = ["fancy-regex"] }
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+sha2 = "0.10"
+ryu-js = "1"
+napi = { version = "3", default-features = false, features = ["napi6"] }
+napi-derive = "3"
+regex = "1"
+unicode-normalization = "0.1"
+regress = { version = "0.10", features = ["utf16"] }
+zip = { version = "4.6.1", default-features = false, features = ["deflate-flate2-zlib-rs", "bzip2", "deflate64"] }
+quick-xml = "0.38.4"
+objc2 = "0.6"
+objc2-foundation = { version = "0.3.2", default-features = false, features = ["std", "NSArray", "NSData", "NSDictionary", "NSError", "NSGeometry", "NSObject", "NSString"] }
+objc2-pdf-kit = { version = "0.3.2", default-features = false, features = ["std", "PDFDocument", "PDFPage", "PDFSelection", "objc2-app-kit"] }
+objc2-app-kit = { version = "0.3.2", default-features = false, features = ["std", "NSImage", "NSImageRep", "NSGraphicsContext", "objc2-core-graphics"] }
+objc2-core-ml = { version = "0.3.2", default-features = false, features = ["std", "MLCPUComputeDevice"] }
+objc2-vision = { version = "0.3.2", default-features = false, features = ["std", "VNTypes", "VNRequest", "VNObservation", "VNRecognizeTextRequest", "VNRequestHandler", "objc2-core-graphics", "objc2-core-ml"] }
+
+[lib]
+crate-type = ["cdylib"]
+
+[build-dependencies]
+napi-build = "2"

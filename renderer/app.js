@@ -271,7 +271,7 @@ function renderFlow({ immediate = false, revealRoute = false } = {}) {
   const drawerFolder = destination ? {
     path: destination.path,
     rows: scope.list.find((folder) => folder.path === destination.path)?.rows || [],
-  } : message.hidden && state.flowDrawer === 'pending' && scope.pending.length ? {
+  } : message.hidden && state.flowDrawer === 'pending' ? {
     path: 'pending', rows: scope.pending, scope: state.source ? flow.sourceLabel(state.source, watch) : '全部来源',
   } : null;
   if (!drawerFolder) state.flowDrawer = null;
@@ -1096,6 +1096,11 @@ function updateFilters() {
 }
 
 document.addEventListener('click', (event) => {
+  if (dropClickPending && event.detail > 0 && event.target.closest('#inbox')) {
+    dropClickPending = false;
+    event.preventDefault();
+    return;
+  }
   const page = event.target.closest('[data-view]');
   if (page) { go(page.dataset.view); return; }
   const mode = event.target.closest('[data-mode]');
@@ -1298,6 +1303,11 @@ hardware.movement.addEventListener('click', () => {
 });
 let draggedCard = null;
 let draggedRow = null;
+// AppKit/Chromium can deliver a mouse click at the release target after a drag.
+// A later deliberate click has its own pointerdown; keyboard clicks have detail 0.
+let dropClickPending = false;
+document.addEventListener('pointerdown', () => { dropClickPending = false; }, true);
+
 let hoveredTarget = null;
 const connection = $('drag-connection');
 const dragCurve = connection.querySelector('path');
@@ -1404,6 +1414,7 @@ inbox.addEventListener('drop', (event) => {
   if (!target) return;
   const sourceCard = draggedCard;
   event.preventDefault();
+  dropClickPending = true;
   endFlowDrag();
   const action = target.dataset.flowDrop;
   const folderValue = target.dataset.value;

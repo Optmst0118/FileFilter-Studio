@@ -82,7 +82,7 @@ $PB -c "Set :CFBundleDisplayName $NAME" "$PLIST"
 $PB -c "Set :CFBundleIdentifier $IDENTIFIER" "$PLIST"
 $PB -c "Set :CFBundleExecutable filefilter" "$PLIST"
 $PB -c "Set :CFBundleShortVersionString 1.1.0" "$PLIST"
-$PB -c "Set :CFBundleVersion 4" "$PLIST" 2>/dev/null || $PB -c "Add :CFBundleVersion string 4" "$PLIST"
+$PB -c "Set :CFBundleVersion 5" "$PLIST" 2>/dev/null || $PB -c "Add :CFBundleVersion string 5" "$PLIST"
 $PB -c "Set :CFBundleIconFile icon" "$PLIST" 2>/dev/null || $PB -c "Add :CFBundleIconFile string icon" "$PLIST"
 $PB -c "Delete :ElectronAsarIntegrity" "$PLIST" 2>/dev/null || true
 $PB -c "Add :LSUIElement bool true" "$PLIST"

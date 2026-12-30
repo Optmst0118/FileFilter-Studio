@@ -1,5 +1,12 @@
 # Development history · 迭代记录
 
+## 1.1.0 — build 5 (2026-12-31)
+
+- Fix accidental destination navigation from the mouse click that can follow a completed flow-board drag. The pending inbox stays selected; a deliberate fresh click remains available for viewing a destination.
+- Keep the pending drawer open when the final pending item is assigned. The lower console shows the correct remaining items or an empty state.
+- Add an isolated Electron UI regression using synthetic files for consecutive routes, post-drop compatibility click, explicit navigation, one-click archive, and empty pending drawer.
+- 保持待分配视图，修复拖放后误切换去向及最后一项分配后待分配抽屉被关闭的问题；现有归档安全与公开版独立数据目录不变。
+
 ## 1.1.0 — public build 4 (restored source update)
 
 This is an audited public adaptation of the locally installed 1.1.0 build 4, not a recreation of missing Git commits. Public storage, bundle identifiers, generic defaults, and manual archiving are unchanged.

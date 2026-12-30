@@ -11,8 +11,8 @@ fn recognize(handler: &VNImageRequestHandler) -> String {
     let request = VNRecognizeTextRequest::new();
     request.setRecognitionLevel(VNRequestTextRecognitionLevel::Accurate);
     request.setRecognitionLanguages(&NSArray::from_retained_slice(&[
-        NSString::from_str("zh-Hans"),
         NSString::from_str("en-US"),
+        NSString::from_str("zh-Hans"),
     ]));
     request.setUsesLanguageCorrection(true);
     // Isolated workers use CPU inference to avoid recompiling Neural

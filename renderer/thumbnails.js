@@ -33,5 +33,5 @@ const thumbnails = (() => {
     }
   }
 
-  return { observe(root) { root.querySelectorAll('[data-thumbnail]').forEach((slot) => observer.observe(slot)); } };
+  return { observe(root) { root.querySelectorAll('[data-thumbnail]:not(.has-thumbnail)').forEach((slot) => observer.observe(slot)); } };
 })();

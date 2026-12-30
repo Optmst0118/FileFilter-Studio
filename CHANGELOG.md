@@ -1,5 +1,29 @@
 # Development history · 迭代记录
 
+## 1.1.0 — public build 4 (restored source update)
+
+This is an audited public adaptation of the locally installed 1.1.0 build 4, not a recreation of missing Git commits. Public storage, bundle identifiers, generic defaults, and manual archiving are unchanged.
+
+| Verified local snapshot | Changes / evidence |
+| --- | --- |
+| 2026-12-26, 1.0.0 build 1 | Source handoff and packaged rollback identify the original Studio layout. |
+| 2026-12-26, 1.1.0 builds 2–3 | Recoverable packaged rollback builds; their main JavaScript source matches. Iterative menu-bar, recognition and window work occurred during these builds. Exact per-build source history was not retained. |
+| 2026-12-26, 1.1.0 build 4 | Asynchronous directory and syllabus enumeration, staged local inventory, bounded recognition workers, cloud metadata checks, updated assignment and stale-identity guards, and native window/tray refinements. |
+| 2026-12-31 | New orange layered funnel artwork: editable SVG and multi-resolution macOS ICNS. |
+
+Public changes in this update:
+- Staged inventory and asynchronous recognition keep local entries interactive while a watched root is slow or pending permission; invalidate stale results.
+- Add Office owner-file protection, cloud placeholder checks, and assignment rollback/version checks.
+- Updated window, drag/drop, and inbox rendering; retain the existing public icon asset licences.
+- Update package/build version metadata to 1.1.0 (build 4), and install original orange funnel artwork.
+- Preserve empty course/topic defaults, isolated public data directories, and opt-in automatic archiving.
+
+No backup user data, receipts, cached documents, model weights, personal settings, or binaries from historic app bundles are included.
+
+### 本次公开版更新
+
+本次同步经过核验的本机 1.1.0 build 4 源码和橙色图标。保留公开版独立数据目录、通用分类规则及默认关闭自动归档的约束。build 1、2、3 由本地安装回退包证实，仅写入可核验的迭代记录，不补造 Git 历史。
+
 This timeline uses source snapshot dates and regression tests. Dates indicate when relevant files were last edited in the source collection. They do not establish release dates. The source checkout had no commits to import.
 
 | Snapshot | Design decisions and evidence |

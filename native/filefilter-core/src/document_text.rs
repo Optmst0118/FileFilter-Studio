@@ -150,6 +150,18 @@ pub(crate) fn extract(path: &Path, limit: usize, pages: usize) -> io::Result<Str
     if kind != ".pdf" && !(image || office || legacy || plain) {
         return Ok(String::new());
     }
+    // An item may have been evicted while waiting in the OCR queue.
+    #[cfg(target_os = "macos")]
+    {
+        use std::os::macos::fs::MetadataExt;
+        use std::os::unix::fs::MetadataExt as UnixMetadata;
+        let meta = std::fs::symlink_metadata(path)?;
+        if !meta.is_file() || meta.st_flags() & 0x4000_0000 != 0
+            || (meta.len() > 0 && UnixMetadata::blocks(&meta) == 0)
+        {
+            return Ok(String::new());
+        }
+    }
     let mut file = OpenOptions::new()
         .read(true)
         .custom_flags(libc::O_NOFOLLOW | libc::O_NONBLOCK)

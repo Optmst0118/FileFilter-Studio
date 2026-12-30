@@ -8,6 +8,7 @@ const flow = (() => {
   const resetView = document.getElementById('flow-reset-view');
   const stage = document.getElementById('flow-stage');
   const origin = document.getElementById('flow-origin');
+  const pendingCard = document.getElementById('flow-pending');
   const allSources = document.getElementById('flow-all-sources');
   const sourceHeading = document.getElementById('flow-source-heading');
   const destinations = document.getElementById('flow-destinations');
@@ -154,14 +155,19 @@ const flow = (() => {
     const map = new Map();
     const sourceCounts = new Map();
     const pending = [];
+    const pendingCounts = new Map();
     const active = rows.filter((row) => row.state !== 'skipped');
     for (const row of active) {
       sourceCounts.set(row.origin, (sourceCounts.get(row.origin) || 0) + 1);
       if (row.state === 'held') continue;
       const cloud = row.state === 'cloud';
       const dest = row.routeGroup;
-      const routed = cloud || row.assigned || row.adopted || (row.dueState || row.state) === 'due_bin';
-      if (!routed || !dest || watch.includes(dest)) { pending.push(row); continue; }
+      const routed = row.assigned || row.adopted || (row.dueState || row.state) === 'due_bin';
+      if (!routed || !dest || watch.includes(dest)) {
+        pending.push(row);
+        pendingCounts.set(row.origin, (pendingCounts.get(row.origin) || 0) + 1);
+        continue;
+      }
       if (!map.has(dest)) map.set(dest, { path: dest, rows: [], bytes: 0, cloud: 0, routes: new Map() });
       const group = map.get(dest);
       group.rows.push(row);
@@ -179,12 +185,18 @@ const flow = (() => {
       }
     }
     const list = [...map.values()].sort((a, b) => b.rows.length - a.rows.length || b.bytes - a.bytes);
-    return { list, pending, sourceCounts };
+    return { list, pending, pendingCounts, sourceCounts };
   }
 
   function sourceLabel(path, watch = []) {
     const name = ui.leaf(path);
-    if (watch.some((other) => other !== path && ui.leaf(other) === name)) return ui.shortPath(path);
+    if (watch.some((other) => other !== path && ui.leaf(other) === name)) {
+      if (name === 'Downloads' && /^[A-Za-z]:/.test(path)
+        && !watch.some(other => other !== path && ui.leaf(other) === name && other.slice(0, 2) === path.slice(0, 2))) {
+        return path.slice(0, 2) + ' 下载';
+      }
+      return ui.shortPath(path);
+    }
     return name === 'Downloads' ? '下载文件夹' : name;
   }
 
@@ -199,13 +211,16 @@ const flow = (() => {
     const label = sourceLabel(path, watch);
     const count = group.sourceCounts.get(path) || 0;
     const status = state === 'offline' ? '离线' : state === 'denied' ? '无法访问' : '';
-    const summary = label + '，' + (status || ui.integer(count) + ' 项');
+    const waiting = group.pendingCounts.get(path) || 0;
+    const summary = label + '，' + (status || ui.integer(count) + ' 项，待分配 ' + ui.integer(waiting) + ' 项');
     return '<button type="button" class="flow-source" data-action="' + (multi ? 'flow-select-source' : 'flow-source') + '"'
       + ' data-value="' + ui.esc(path) + '" data-folder-origin data-folder-context="' + ui.esc(path) + '"'
       + (status ? ' data-unavailable' : ' data-flow-drop="source"')
-      + ' aria-label="' + ui.esc(summary) + '" title="' + ui.esc(ui.shortPath(path)) + '">'
+      + ' aria-label="' + ui.esc(summary) + '" title="' + ui.esc(ui.shortPath(path) + ' · ' + summary) + '">'
       + '<span class="flow-source-icon">' + ui.glyph(sourceIcon(path)) + '</span><span class="flow-source-number">'
-      + (status || ui.integer(count)) + '</span><span class="flow-source-label">' + ui.esc(label) + '</span></button>';
+      + (status || ui.integer(count)) + '</span><span class="flow-source-label">' + ui.esc(label) + '</span>'
+      + (multi && !status ? '<span class="source-waiting">待分配 <b>' + ui.integer(waiting) + '</b></span>' : '')
+      + '</button>';
   }
 
   function render(data, { immediate = false } = {}) {
@@ -222,10 +237,10 @@ const flow = (() => {
     root.classList.toggle('has-multiple-sources', multi);
     sourceHeading.hidden = multi;
     allSources.hidden = !multi;
-    allSources.setAttribute('aria-pressed', String(!source));
+    allSources.setAttribute('aria-pressed', String(!source && !selectedFolder && !showPending));
     folders = list;
     const status = (path) => offline.includes(path) ? 'offline' : denied.includes(path) ? 'denied' : '';
-    const nextOrigins = JSON.stringify(watch.map((path) => [path, group.sourceCounts.get(path), status(path)]));
+    const nextOrigins = JSON.stringify(watch.map((path) => [path, status(path)]));
     let nodesChanged = false;
     if (nextOrigins !== originKey) {
       nodesChanged = true;
@@ -233,15 +248,13 @@ const flow = (() => {
       const focused = origin.contains(document.activeElement) ? document.activeElement : null;
       const scroll = origin.querySelector('.flow-source-list')?.scrollTop || 0;
       const cards = watch.map((path) => sourceCard(path, watch, group, status(path))).join('');
-      origin.innerHTML = (multi ? '<div class="flow-source-list">' + cards + '</div>' : cards)
-        + '<button type="button" class="flow-pending" data-action="flow-pending" data-flow-drop="source" title="待分配">'
-        + ui.glyph('clock') + '<span>待分配</span><strong></strong></button>';
+      origin.innerHTML = multi ? '<div class="flow-source-list">' + cards + '</div>' : cards;
       const list = origin.querySelector('.flow-source-list');
       if (list) list.scrollTop = scroll;
       if (focused?.dataset.value) originCard(focused.dataset.value)?.focus({ preventScroll: true });
-      else if (focused) origin.querySelector('.flow-pending')?.focus({ preventScroll: true });
+      else if (focused) origin.querySelector('.flow-source')?.focus({ preventScroll: true });
     }
-    const nextGraph = JSON.stringify(list.map((f) => [f.path, f.rows.length, f.bytes]));
+    const nextGraph = JSON.stringify(list.map((f) => [f.path, Boolean(f.rows.length)]));
     if (nextGraph !== graphKey) {
       nodesChanged = true;
       graphKey = nextGraph;
@@ -292,7 +305,7 @@ const flow = (() => {
       const cloud = target.querySelector('.flow-target-cloud');
       if (cloud.hidden === Boolean(scope?.cloud)) cloud.hidden = !scope?.cloud;
       if (scope?.cloud) {
-        const status = ui.integer(scope.cloud) + ' 项云端建议，等待下载';
+        const status = ui.integer(scope.cloud) + ' 项仅在云端';
         if (cloud.title !== status) {
           cloud.title = status;
           cloud.setAttribute('aria-label', status);
@@ -307,13 +320,31 @@ const flow = (() => {
     for (const arrow of destinations.querySelectorAll('[data-action="flow-drawer"]')) {
       arrow.setAttribute('aria-expanded', String(arrow.dataset.value === drawer));
     }
-    const pendingCard = origin.querySelector('.flow-pending');
+    const scopeLabel = source ? sourceLabel(source, watch) : multi ? '全部来源' : sourceLabel(watch[0] || '');
+    const pendingScope = pendingCard.querySelector('small');
+    if (pendingScope.textContent !== scopeLabel) pendingScope.textContent = scopeLabel;
+    pendingCard.title = scopeLabel + ' · 待分配 ' + ui.integer(pending) + ' 项';
+    const pendingArrow = pendingCard.nextElementSibling;
+    pendingArrow.setAttribute('aria-expanded', String(drawer === 'pending'));
+    pendingArrow.disabled = !group.pending.length && drawer !== 'pending';
     pendingCard.setAttribute('aria-pressed', String(!selectedFolder && showPending));
     const pendingCount = pendingCard.querySelector('strong');
     const count = ui.integer(pending);
     if (pendingCount.textContent !== count) pendingCount.textContent = count;
     for (const card of origin.querySelectorAll('.flow-source')) {
-      card.setAttribute('aria-pressed', String(multi ? card.dataset.value === source : !selectedFolder && !showPending));
+      const path = card.dataset.value;
+      if (!status(path)) {
+        const total = ui.integer(group.sourceCounts.get(path) || 0);
+        const waiting = ui.integer(group.pendingCounts.get(path) || 0);
+        const number = card.querySelector('.flow-source-number');
+        const pending = card.querySelector('.source-waiting b');
+        if (number.textContent !== total) number.textContent = total;
+        if (pending && pending.textContent !== waiting) pending.textContent = waiting;
+        const summary = sourceLabel(path, watch) + '，' + total + ' 项，待分配 ' + waiting + ' 项';
+        card.setAttribute('aria-label', summary);
+        card.title = ui.shortPath(path) + ' · ' + summary;
+      }
+      card.setAttribute('aria-pressed', String(multi ? path === source : !selectedFolder && !showPending));
     }
     if (nodesChanged) paintHighlight();
     if (group !== lastGroup) {
@@ -401,6 +432,14 @@ const flow = (() => {
         return [{ path, folder, from, to, count: route.count, suggestOnly: route.cloud === route.count, width }];
       });
     });
+    const pendingBounds = bounds(pendingCard);
+    const pendingTarget = { path: 'pending' };
+    for (const [path, from] of sources) {
+      const count = lastGroup?.pendingCounts.get(path);
+      if (!count) continue;
+      edges.push({ path, from, to: pendingBounds, folder: pendingTarget, count, pending: true,
+        width: Math.min(14, 4 + Math.sqrt(count) * 2.2) });
+    }
     const gap = 2;
     const fromGroups = Map.groupBy(edges, (edge) => edge.from);
     const toGroups = Map.groupBy(edges, (edge) => edge.to);
@@ -429,22 +468,11 @@ const flow = (() => {
     centers(fromGroups, 'y1');
     centers(toGroups, 'y2');
 
-    const pendingCard = origin.querySelector('.flow-pending');
-    const pending = pendingCard && bounds(pendingCard);
-    const single = !sourceList ? sources.entries().next().value : null;
-    const pendingOrigin = single?.[1];
-    const hasPending = Boolean(pendingOrigin && pending && pending.top > pendingOrigin.bottom);
-    const pendingSource = hasPending ? single[0] : null;
-    const nextRibbon = JSON.stringify([pendingSource, reduceMotion.matches,
+    const nextRibbon = JSON.stringify([reduceMotion.matches,
       edges.map(({ path, folder, count, suggestOnly }) => [path, folder.path, count, suggestOnly])]);
     if (ribbonKey !== nextRibbon) {
       ribbonKey = nextRibbon;
-      mountRibbons(pendingSource);
-    }
-    if (hasPending) {
-      const x = pendingOrigin.left + 25;
-      ribbons.querySelector('.pending-band').setAttribute('d', 'M' + x + ' ' + (pendingOrigin.bottom - 1)
-        + ' V' + (pending.top + 1));
+      mountRibbons();
     }
     const bands = ribbons.querySelectorAll('.flow-band');
     edges.forEach((edge, index) => {
@@ -456,11 +484,19 @@ const flow = (() => {
       edge.first = edge.start + dx * .31;
       edge.second = edge.end - dx * .32;
       edge.sag = Math.min(17, dx * .055);
+      // With the details pane open there may be too little horizontal room.
+      // Fan into the upper edge of the shared node instead of a vertical hairline.
+      if (edge.pending && dx < 74 && edge.y1 < edge.to.top - 12) {
+        const offset = (edge.to.top + edge.to.height / 2) - edge.y2;
+        edge.port = edge.to.left + (edge.to.right - edge.to.left) / 2 + offset;
+      }
     });
   }
 
-  function mountRibbons(pendingSource) {
-    const defs = '<defs><linearGradient id="flow-glass-color"><stop class="band-start"/>'
+  function mountRibbons() {
+    const defs = '<defs><linearGradient id="flow-silver"><stop stop-color="#878d94"/>'
+      + '<stop offset="54%" stop-color="#c2c8d0"/><stop offset="100%" stop-color="#959ba3"/></linearGradient>'
+      + '<linearGradient id="flow-glass-color"><stop class="band-start"/>'
       + '<stop class="band-middle" offset="55%"/><stop class="band-end" offset="100%"/></linearGradient>'
       + '<linearGradient id="flow-glass-edge"><stop stop-color="#ffe1bf" stop-opacity=".78"/>'
       + '<stop offset="42%" stop-color="#fff3da" stop-opacity=".34"/>'
@@ -470,13 +506,11 @@ const flow = (() => {
       + '<stop offset="100%" stop-color="#ffbb91" stop-opacity="0"/></radialGradient></defs>';
     const bands = [];
     const particles = [];
-    if (pendingSource) bands.push('<path class="pending-band" data-route="pending" data-origin="'
-      + ui.esc(pendingSource) + '"/>');
     const particleLimit = Math.max(1, Math.floor(60 / edges.length));
-    edges.forEach(({ path, folder, count, suggestOnly, width }, index) => {
+    edges.forEach(({ path, folder, count, suggestOnly, width, pending }, index) => {
       const id = 'flow-route-' + index;
-      const paint = 'url(#flow-glass-color)';
-      const rim = 'url(#flow-glass-edge)';
+      const paint = pending ? 'url(#flow-silver)' : 'url(#flow-glass-color)';
+      const rim = pending ? '#e3e8ef' : 'url(#flow-glass-edge)';
       const scope = ' data-route="' + ui.esc(folder.path) + '" data-origin="' + ui.esc(path) + '"';
       bands.push('<g class="flow-band"' + scope + (suggestOnly ? ' data-cloud-suggestion' : '') + '>'
         + '<path class="band-glow" stroke="' + paint + '"/>'
@@ -513,22 +547,27 @@ const flow = (() => {
     const top = Math.max(0, -panY / zoom - stageTop);
     const bottom = (boardHeight - panY) / zoom - stageTop;
     for (const group of motionBands) {
-      const { y2 } = edges[Number(group.dataset.lightEdge)];
-      const center = y2 - paintedOffset;
+      const { y2, pending } = edges[Number(group.dataset.lightEdge)];
+      const center = pending ? y2 : y2 - paintedOffset;
       group.toggleAttribute('hidden', center < top - 26 || center > bottom + 26);
     }
   }
 
   function paintRoutes() {
-    for (const { start, end, first, second, sag, width, y1, y2, paths } of edges) {
+    for (const { start, end, first, second, sag, width, y1, y2, paths, pending, port, to } of edges) {
       const a = y1;
-      const b = y2 - paintedOffset;
+      const b = pending ? y2 : y2 - paintedOffset;
       // Offset the same cubic to draw the glass faces and the particle track.
       // Fixed-size curves keep the work per route small even during a pan.
       const point = (x, y) => x + ' ' + Math.round(y * 100) / 100;
-      const forward = (offset) => 'M' + point(start, a + offset) + 'C' + point(first, a + sag + offset)
+      const turn = (x, y, offset) => point(x - offset, y);
+      const forward = port ? offset => 'M' + point(start, a + offset) + 'C'
+        + point(port - offset, a + offset) + ',' + turn(port, to.top - 18, offset) + ',' + turn(port, to.top + 4, offset)
+        : (offset) => 'M' + point(start, a + offset) + 'C' + point(first, a + sag + offset)
         + ',' + point(second, b + offset) + ',' + point(end, b + offset);
-      const backward = (offset) => 'L' + point(end, b + offset) + 'C' + point(second, b + offset)
+      const backward = port ? offset => 'L' + turn(port, to.top + 4, offset) + 'C'
+        + turn(port, to.top - 18, offset) + ',' + point(port - offset, a + offset) + ',' + point(start, a + offset) + 'Z'
+        : (offset) => 'L' + point(end, b + offset) + 'C' + point(second, b + offset)
         + ',' + point(first, a + sag + offset) + ',' + point(start, a + offset) + 'Z';
       const center = forward(0);
       const top = forward(-width * .5);
@@ -558,8 +597,8 @@ const flow = (() => {
     else if (!selectedTarget && selectedSource) activeOrigins.add(selectedSource);
     for (const part of stage.querySelectorAll('.flow-ribbons [data-route]')) {
       const match = route ? part.dataset.route === route.path && part.dataset.origin === route.origin
-        : selectedTarget ? part.dataset.route === selectedTarget
-          : Boolean(selectedSource) && part.dataset.origin === selectedSource && part.dataset.route !== 'pending';
+        : selectedTarget ? part.dataset.route === selectedTarget && (!selectedSource || part.dataset.origin === selectedSource)
+          : Boolean(selectedSource) && part.dataset.origin === selectedSource;
       part.classList.toggle('highlighted', match);
       if (match) {
         activeTargets.add(part.dataset.route);
@@ -567,7 +606,7 @@ const flow = (() => {
       }
     }
     root.toggleAttribute('data-highlight', Boolean(route || selectedTarget || selectedSource));
-    origin.querySelector('.flow-pending')?.toggleAttribute('data-route-highlight', route?.path === 'pending');
+    pendingCard.toggleAttribute('data-route-highlight', activeTargets.has('pending') || selectedTarget === 'pending');
     for (const card of origin.querySelectorAll('.flow-source')) {
       card.toggleAttribute('data-route-highlight', activeOrigins.has(card.dataset.value));
     }
@@ -606,7 +645,7 @@ const flow = (() => {
 
   function focusTarget(el, source) {
     const path = el?.closest('[data-folder-index]')?.dataset.value
-      ?? (el?.closest('.flow-pending') ? 'pending' : null);
+      ?? (el?.closest('.pending-node') ? 'pending' : null);
     dragRoute = path && source ? { path, origin: source } : null;
     paintHighlight();
   }
@@ -643,8 +682,8 @@ const flow = (() => {
     const targets = [...destinations.querySelectorAll('[data-folder-index]')];
     const used = new Set();
     for (const { src, dst, group } of items) {
-      const folder = group || dst.slice(0, dst.lastIndexOf('/'));
-      const source = src.slice(0, src.lastIndexOf('/'));
+      const folder = group || ui.parentPath(dst);
+      const source = ui.parentPath(src);
       const key = JSON.stringify([source, folder]);
       if (used.has(key)) continue;
       used.add(key);
@@ -669,6 +708,7 @@ const flow = (() => {
   geometry.observe(stage);
   geometry.observe(destinations);
   geometry.observe(origin);
+  geometry.observe(pendingCard);
   new ResizeObserver(() => { viewDirty = true; scheduleLayout(); }).observe(board);
   destinations.addEventListener('focusin', (event) => {
     if (!event.target.matches(':focus-visible')) return;

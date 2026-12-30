@@ -10,6 +10,7 @@
   var root = document.documentElement;
   var mq = window.matchMedia('(prefers-color-scheme: dark)');
   var qs = new URLSearchParams(window.location.search);
+  root.setAttribute('data-platform', qs.get('p') || (/Win/i.test(navigator.platform) ? 'win32' : 'unknown'));
 
   function normalize(v) {
     return v === 'light' || v === 'dark' ? v : null;

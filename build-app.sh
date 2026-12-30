@@ -20,7 +20,7 @@ bash "$ROOT/build-native.sh"
 echo "▸ 复制运行时"
 rm -rf "$OUT"
 mkdir -p "$ROOT/dist"
-ditto "$RUNTIME" "$OUT" 2>/dev/null || ditto "$RUNTIME" "$OUT" 2>/dev/null || cp -R "$RUNTIME" "$OUT" 2>/dev/null || true 2>/dev/null || true
+ditto "$RUNTIME" "$OUT"
 
 if [ "${1:-}" = "--studio" ]; then
   echo "▸ 用当前 macOS SDK 链接启动程序"
@@ -81,8 +81,8 @@ $PB -c "Set :CFBundleName $NAME" "$PLIST"
 $PB -c "Set :CFBundleDisplayName $NAME" "$PLIST"
 $PB -c "Set :CFBundleIdentifier $IDENTIFIER" "$PLIST"
 $PB -c "Set :CFBundleExecutable filefilter" "$PLIST"
-$PB -c "Set :CFBundleShortVersionString 1.0.0" "$PLIST"
-$PB -c "Set :CFBundleVersion 1" "$PLIST" 2>/dev/null || $PB -c "Add :CFBundleVersion string 1" "$PLIST"
+$PB -c "Set :CFBundleShortVersionString 1.1.0" "$PLIST"
+$PB -c "Set :CFBundleVersion 4" "$PLIST" 2>/dev/null || $PB -c "Add :CFBundleVersion string 4" "$PLIST"
 $PB -c "Set :CFBundleIconFile icon" "$PLIST" 2>/dev/null || $PB -c "Add :CFBundleIconFile string icon" "$PLIST"
 $PB -c "Delete :ElectronAsarIntegrity" "$PLIST" 2>/dev/null || true
 $PB -c "Add :LSUIElement bool true" "$PLIST"
@@ -91,10 +91,10 @@ echo "▸ 图标"
 cp "$ROOT/assets/funnel.icns" "$OUT/Contents/Resources/icon.icns"
 
 echo "▸ ad-hoc 签名"
-codesign --force --deep --sign - "$OUT" 2>&1 | sed 's/^/    /' || true
+codesign --force --deep --sign - "$OUT" 2>&1 | sed 's/^/    /'
 
 echo "▸ 校验"
-codesign --verify --deep --strict "$OUT" 2>&1 | sed 's/^/    /' || true
+codesign --verify --deep --strict "$OUT" 2>&1 | sed 's/^/    /'
 plutil -lint "$PLIST" | sed 's/^/    /'
 du -sh "$OUT" | awk '{print "体积：" $1}'
 echo "完成：$OUT"

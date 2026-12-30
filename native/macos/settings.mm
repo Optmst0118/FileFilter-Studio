@@ -41,6 +41,9 @@ void emitNativeAction(NSString *action, NSString *value, NSString *input = @"") 
 @implementation FFSettingsCard
 - (void)updateLayer {
     self.layer.cornerRadius = 19;
+    self.layer.masksToBounds = YES;
+    self.layer.borderWidth = 1.0 / MAX(1.0, self.window.backingScaleFactor);
+    self.layer.borderColor = NSColor.separatorColor.CGColor;
     self.layer.cornerCurve = kCACornerCurveContinuous;
     self.layer.backgroundColor = NSColor.controlBackgroundColor.CGColor;
 }

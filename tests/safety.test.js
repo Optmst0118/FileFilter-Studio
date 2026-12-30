@@ -36,6 +36,15 @@ function fixture() {
   return { downloads, dest, bin, trash, oldRules, trashItem, engine: new Engine({ trash: trashItem }) };
 }
 
+test('automatic archiving requires an explicit opt-in, including missing legacy settings', () => {
+  const {engine} = fixture();
+  assert.equal(engine.autoArchive, false);
+  delete engine.cfg.auto_archive;
+  assert.equal(engine.autoArchive, false);
+  engine.saveConfig({ auto_archive: true });
+  assert.equal(engine.autoArchive, true);
+});
+
 test('dry-run is read-only; both due classes move and a collision preserves both versions', async () => {
   const { engine, downloads, dest, bin } = fixture();
   const src = write(path.join(downloads, 'assigned.txt'), 'file-A');
@@ -558,7 +567,7 @@ test('manual semantic examples affect similar files and are never evidence for t
     if (input === competing) return [0.4, Math.sqrt(0.84)];
     return [1, 0];
   };
-  sem.prepareScan();
+  await sem.prepareScan();
   assert.equal((await sem.rankFile(query, path.basename(query))).best.dir, competing);
   assert.equal(await sem.remember(sample, path.basename(sample), dest), true);
   assert.equal(sem.recentExamples()[0].name, path.basename(sample));
@@ -614,7 +623,7 @@ test('review policy survives restart, protects the file from archive, and expire
   assert.equal(row.adopted, true);
 });
 
-test('the destination picker and semantic model exclude protected packages', () => {
+test('the destination picker and semantic model exclude protected packages', async () => {
   const { engine } = fixture();
   const pictures = path.join(home, 'Pictures');
   const library = path.join(pictures, 'Local.PHOTOSLIBRARY');
@@ -624,8 +633,8 @@ test('the destination picker and semantic model exclude protected packages', () 
   fs.mkdirSync(screenshots, { recursive: true });
   engine.state.examples.push({ dest: library });
   engine.state.targets[nested] = { use_count: 1 };
-  assert.deepEqual(engine.groups().find((group) => group.key === 'picture').dirs, [screenshots]);
-  const candidates = engine.semantic.candidateDirs();
+  assert.deepEqual((await engine.groups()).find((group) => group.key === 'picture').dirs, [screenshots]);
+  const candidates = await engine.semantic.candidateDirs();
   assert(candidates.includes(screenshots));
   assert(!candidates.includes(library));
   assert(!candidates.includes(nested));
@@ -746,4 +755,183 @@ test('iCloud drag tolerates a metadata refresh but rejects source replacement', 
   write(src, 'replacement');
   assert.throws(() => engine.prepareCloudMove(src, dest, row.scanIdentity), {ffCode:'STALE_SCAN'});
   assert.throws(() => engine.downloadedCloudFile(job), {ffCode:'FILE_CHANGED'});
+});
+
+test('interactive inventory is actionable during recognition without planning incomplete items', async () => {
+  const { engine, downloads, dest, trash } = fixture();
+  const a = write(path.join(downloads, 'first.png'), 'first');
+  const b = write(path.join(downloads, 'second.png'), 'second');
+  const rows = await engine.scan(null, true);
+  assert.equal(rows.length, 2);
+  assert.equal(engine.pendingRecognition.length, 2);
+  assert.deepEqual(engine.archiveOps.build(rows), []);
+  let finish;
+  engine.classify = () => new Promise(resolve => { finish = resolve; });
+  const job = engine.pendingRecognition.find(job => job.file === a);
+  const recognition = engine.recognize(job);
+  await engine.assign(a, dest, { learn: false });
+  await engine.trash([b]);
+  assert.equal(read(path.join(trash, 'second.png')), 'second');
+  const live = await engine.scan(null, true);
+  assert.equal(live.length, 1);
+  assert.equal(live[0].dest, dest);
+  finish({ rule: 'default' });
+  assert.equal(await recognition, true);
+  assert.equal((await engine.scan(null, true))[0].dest, dest);
+  assert.equal(engine.pendingRecognition.length, 0);
+  assert.equal(read(a), 'first');
+});
+
+test('background recognition cannot reintroduce replaced files or invalidated results', async () => {
+  const { engine, downloads } = fixture();
+  const file = write(path.join(downloads, 'sample.png'), 'original');
+  for (const change of [() => write(file, 'different size'), () => engine.clearCache()]) {
+    await engine.scan(null, true);
+    let finish;
+    engine.classify = () => new Promise(resolve => { finish = resolve; });
+    const pending = engine.recognize(engine.pendingRecognition[0]);
+    change();
+    finish({ rule: 'default' });
+    assert.equal(await pending, false);
+    assert.equal(engine.classifications.size, 0);
+  }
+});
+
+test('a slow first root cannot delay the local preview or change configured ordering', async () => {
+  const { engine, downloads, dest } = fixture();
+  const rust = require('../engine/rust-core');
+  const run = rust.run;
+  const local = write(path.join(downloads,'local.txt'),'ready');
+  const other = write(path.join(dest,'remote.txt'),'slow');
+  engine.setWatchDirs([dest, downloads]);
+  let release;
+  const blocked = new Promise(resolve => { release = resolve; });
+  rust.run = async (request, options) => {
+    if (request.folder === dest) await blocked;
+    return run(request,options);
+  };
+  const fallback = setTimeout(release,2000);
+  const partial = [];
+  try {
+    const rows = await engine.scan(null,true,rows => {
+      partial.push(rows.map(row => row.path));
+      assert.equal(engine.lastRows.length,0);
+      release();
+    });
+    assert.deepEqual(partial,[[local]]);
+    assert.deepEqual(rows.map(row => row.path),[other,local]);
+  } finally { clearTimeout(fallback); release(); rust.run=run; }
+});
+
+test('a failed ledger write or file replacement during learning restores the last assignment', async () => {
+  const {engine,downloads,dest}=fixture();
+  const file=write(path.join(downloads,'stable.png'),'first');
+  await engine.scan(null,true);
+  const before=read(STATE);
+  const save=engine.saveState;
+  engine.saveState=()=>{throw new Error('synthetic disk error')};
+  await assert.rejects(engine.assign(file,dest),/synthetic disk error/);
+  engine.saveState=save;
+  assert.equal(engine.state.files[file].assigned,undefined);
+  assert.equal(engine.state.targets[dest],undefined);
+  engine.semantic.remember=async()=>{write(file,'different bytes');return true};
+  await assert.rejects(engine.assign(file,dest),{ffCode:'FILE_CHANGED'});
+  assert.equal(engine.state.files[file].assigned,undefined);
+  assert.equal(read(STATE),before);
+  assert.equal(read(file),'different bytes');
+});
+
+test('removing a watch or disabling content matching invalidates in-flight classification', async () => {
+  const {engine,downloads,dest}=fixture();
+  const file=write(path.join(downloads,'review.pdf'),'original');
+  fs.mkdirSync(dest,{recursive:true});
+  engine.saveConfig({content_match:true});
+  for (const invalidate of [()=>engine.saveConfig({content_match:false}),()=>engine.setWatchDirs([dest])]) {
+    await engine.scan(null,true);
+    let finish;
+    engine.classify=()=>new Promise(resolve=>{finish=resolve});
+    const work=engine.recognize(engine.pendingRecognition[0]);
+    invalidate();
+    finish({rule:'course-material',dest});
+    assert.equal(await work,false);
+    assert.equal(engine.classifications.has(file),false);
+    assert.equal(engine.pendingRecognition.length,0);
+  }
+  assert.deepEqual(await engine.scan(null,true),[]);
+  assert.equal(read(file),'original');
+});
+
+test('cloud placeholders remain metadata only, even when already due and reassigned', async () => {
+  const {engine, dest}=fixture();
+  const cloud=path.join(home,'Library/Mobile Documents/com~apple~CloudDocs/sample');
+  const item=path.join(cloud,'测试 图片.png');
+  const placeholder=write(path.join(cloud,'.测试 图片.png.icloud'),'cloud-stub');
+  engine.setWatchDirs([cloud]);
+  const [row]=await engine.scan(null,true);
+  assert.equal(row.state,'cloud');
+  assert.equal(row.dueState,null);
+  assert.equal(row.dest,null);
+  assert.deepEqual(engine.archiveOps.build([row]),[]);
+  engine.classify=async(name,size,file,options)=>{
+    assert.equal(file,item);
+    assert.equal(options.nameOnly,true);
+    return {rule:'default'};
+  };
+  assert.equal(await engine.recognize(engine.pendingRecognition[0]),true);
+  await engine.assign(item,dest);
+  assert.equal((await engine.scan(null,true))[0].dest,dest);
+  await engine.assign(item,cloud);
+  assert.equal((await engine.scan(null,true))[0].assigned,false);
+  assert.deepEqual(Object.keys(engine.state.targets),[dest]);
+  assert.equal(read(placeholder),'cloud-stub');
+  assert(!fs.existsSync(item));
+});
+
+test('Office owner files stay in place and never enter extraction, suggestions or an archive', async () => {
+  const {engine,downloads,dest}=fixture();
+  const lock=write(path.join(downloads,'~$活动 文档.docx'),'owner metadata');
+  const book=write(path.join(downloads,'~$data.XLSX'),'spreadsheet owner');
+  const normal=write(path.join(downloads,'~开头.txt'),'ordinary file');
+  const rows=await engine.scan(null,true);
+  for (const file of [lock,book]) {
+    assert.equal(rows.find(r=>r.path===file).state,'skipped');
+    assert.equal(await extractText(file),'');
+    assert.throws(()=>engine.assign(file,dest),{ffCode:'PROTECTED_SOURCE'});
+  }
+  assert.deepEqual(engine.pendingRecognition.map(job=>job.file),[normal]);
+  assert.deepEqual(engine.archiveOps.build(rows),[]);
+  assert.equal(read(lock),'owner metadata');
+});
+
+test('interactive inventory and assignment stay usable while Documents permission is pending', async () => {
+  const {engine, downloads, dest} = fixture();
+  const file = write(path.join(downloads, 'local.txt'), 'local');
+  engine.saveConfig({semantic:{enabled:true}});
+  engine.semantic.ready = () => true;
+  const list = engine.listDirs.bind(engine);
+  let release, started = false;
+  const blocked = new Promise(resolve => { release = resolve; });
+  engine.listDirs = async root => {
+    if (root === path.join(home,'Documents')) {
+      started = true;
+      await blocked;
+    }
+    return list(root);
+  };
+  try {
+    const [row] = await engine.scan(null,true);
+    assert.equal(row.path,file);
+    assert.equal(started,false);
+    const pending = engine.semantic.prepareScan();
+    assert.equal(started,true);
+    await engine.assign(file,dest,{learn:false});
+    assert.equal((await engine.scan(null,true))[0].dest,dest);
+    engine.clearCache();
+    release();
+    assert.equal(await pending,false);
+    assert.equal(engine.semantic.directoryStamp,null);
+    assert.equal(await engine.semantic.prepareScan(),true);
+    assert.equal((await engine.scan(null,true))[0].dest,dest);
+    assert.equal(read(file),'local');
+  } finally { release(); }
 });

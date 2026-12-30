@@ -3,7 +3,7 @@
 const fs = require('fs');
 const path = require('path');
 
-const { extractText, isSensitive } = require('./text');
+const { extractText, isSensitive, isOfficeLock } = require('./text');
 const { Matcher } = require('./matcher');
 const { Syllabus } = require('./syllabus');
 const { Semantic } = require('./semantic');
@@ -37,7 +37,7 @@ function isBinDir(p) {
 const homeworkDirectory = /^(?:\d{1,3}[\s_.-]+)?(?:home\s*works?|hw|作业)(?:[\s_.-]*\d+)?$/i;
 
 class Engine {
-  constructor({ trash } = {}) {
+  constructor({ trash, reconcileOnScan = false } = {}) {
     fs.mkdirSync(SUPPORT, { recursive: true, mode: 0o700 });
     this.recoveries = [];
     const recovered = (name) => this.recoveries.push(name);
@@ -49,10 +49,12 @@ class Engine {
     this.state = ledger.loadState(recovered);
     this.archiveOps = new Archive(this, trash);
     if (this.archiveOps.recover()) recovered('归档凭据');
-    if (ledger.reconcile(this.state, this.watchDirs())) this.saveState();
+    if (!reconcileOnScan && ledger.reconcile(this.state, this.watchDirs())) this.saveState();
     // Legacy plaintext is no longer read or recreated.
     this.removeLegacyTextCache();
     this.textCache = Object.create(null);
+    this.reading = new Map();
+    this.pendingRecognition = [];
     this.lastRows = [];
     this.scannedAt = null;
     this.classifications = new Map();
@@ -77,16 +79,16 @@ class Engine {
     if (!force && this.syllabusIndex && now - this.syllabusCheckedAt < 5 * 60 * 1000) {
       return this.syllabusIndex;
     }
-    if (!force && this.syllabusIndex && !this.syllabus.stale()) {
-      this.syllabusCheckedAt = now;
-      return this.syllabusIndex;
-    }
     this.syllabusBuilding = (async () => {
+      if (!force && this.syllabusIndex && !(await this.syllabus.stale())) {
+        this.syllabusCheckedAt = now;
+        return this.syllabusIndex;
+      }
       const idx = await this.syllabus.build({ onProgress });
       this.syllabusIndex = idx;
       this.syllabusCheckedAt = Date.now();
       this.matcher.setIndex(idx);
-      this.classifications.clear();
+      this.classifications = new Map();
       this.semantic.profileTexts.clear();
       return idx;
     })();
@@ -122,7 +124,9 @@ class Engine {
     this.routing = routing;
     this.syllabus.cfg = next;
     this.matcher.threshold = next.match_threshold;
-    this.classifications.clear();
+    this.classifications = new Map();
+    this.pendingRecognition = [];
+    if (next.content_match === false) this.clearCache();
     this.rulesRaw = fs.readFileSync(RULES, 'utf8');
   }
 
@@ -147,9 +151,11 @@ class Engine {
   }
 
   clearCache() {
-    this.classifications.clear();
+    this.classifications = new Map();
     const count = Object.keys(this.textCache).length;
     this.textCache = Object.create(null);
+    this.reading = new Map();
+    this.pendingRecognition = [];
     this.removeLegacyTextCache();
     return count;
   }
@@ -161,7 +167,7 @@ class Engine {
   }
 
   get stagingDays() { return Number(this.cfg.staging_days ?? 7); }
-  get autoArchive() { return this.cfg.auto_archive !== false; }
+  get autoArchive() { return this.cfg.auto_archive === true; }
   get autoAdopt() { return this.cfg.auto_adopt !== false; }
   /** 未分配文件超时（默认 7 天）后的唯一自动去向：「待归类」箱体（可在 paths.pending_bin 覆盖） */
   pendingBinDir() {
@@ -247,6 +253,7 @@ class Engine {
     if (st.isDirectory() && this.containsWatch(p)) return '受保护：监视文件夹';
     const name = path.basename(p);
     const g = this.cfg.guards || {};
+    if (st.isFile() && isOfficeLock(p)) return 'Office 临时锁文件';
     if ((g.skip_names || []).includes(name)) return '系统缓存文件';
     if (name.startsWith('.')) return '隐藏文件';
 
@@ -277,9 +284,17 @@ class Engine {
     if (!st?.isFile() || this.guard(p, st) || isSensitive(p)) return '';
     const key = `${p}|${this.scanIdentity(st)}`;
     if (this.textCache[key] != null) return this.textCache[key];
-    const text = await extractText(p);
-    this.cacheText(key, text);
-    return text;
+    if (this.reading.has(key)) return this.reading.get(key);
+    const cache = this.textCache;
+    const reading = this.reading;
+    const pending = extractText(p).then(text => {
+      const live = stat(p);
+      if (cache !== this.textCache || !live || key !== p + '|' + this.scanIdentity(live)) return '';
+      this.cacheText(key, text);
+      return text;
+    }).finally(() => reading.delete(key));
+    this.reading.set(key, pending);
+    return pending;
   }
 
   async matchByContent(p, onMatch) {
@@ -507,8 +522,9 @@ class Engine {
   async classifyFile(p, name, size, identity, { nameOnly = false } = {}) {
     const hit = this.classifications.get(p);
     if (hit && hit.identity === identity && hit.nameOnly === nameOnly) return hit.result;
+    const cache = this.classifications;
     const result = await this.classify(name, size, p, { nameOnly });
-    this.classifications.set(p, { identity, nameOnly, result });
+    if (cache === this.classifications) cache.set(p, { identity, nameOnly, result });
     return result;
   }
 
@@ -548,16 +564,36 @@ class Engine {
     return this.assign(file, dest, { learn: false });
   }
 
-  scan(onProgress) {
+  // A fast pass publishes only live metadata, verified assignments and exact cache hits.
+  // Recognition never writes the ledger. A later pass revalidates every result before use.
+  async recognize(job) {
+    const { file, name, size, identity, nameOnly, cache, placeholder } = job;
+    if (cache !== this.classifications || !this.watchDirs().includes(path.dirname(file))) return false;
+    const st = stat(placeholder || file);
+    if (!st || this.scanIdentity(st) !== identity || (!placeholder && this.guard(file, st))) return false;
+    if (!placeholder && rust.moduleBinding().isDataless(file)) return false;
+    const result = await this.classify(name, size, file, { nameOnly });
+    if (cache !== this.classifications) return false;
+    const current = stat(placeholder || file);
+    if (!current || this.scanIdentity(current) !== identity) return false;
+    cache.set(file, { identity, nameOnly, result });
+    return true;
+  }
+
+  scan(onProgress, interactive = false, onPartial) {
     if (this.scanning) return this.scanning;
-    this.scanning = this.scanRows(onProgress).finally(() => { this.scanning = null; });
+    this.scanning = this.scanRows(onProgress, interactive, onPartial).finally(() => { this.scanning = null; });
     return this.scanning;
   }
 
-  async scanRows(onProgress) {
-    // 先保证 syllabus 词表是新的，再做分类
-    await this.ensureSyllabus();
-    if (this.semCfg.enabled !== false && this.semantic.prepareScan()) this.classifications.clear();
+  async scanRows(onProgress, interactive = false, onPartial) {
+    const pending = [];
+    this.assertConfigCurrent();
+    if (!interactive) await this.ensureSyllabus();
+    // The first inventory must never wait on permission to browse suggested destinations.
+    // Revalidate existing suggestions before using them on later scans.
+    if (this.semCfg.enabled !== false && (!interactive || this.semantic.directoryStamp !== null)
+      && await this.semantic.prepareScan()) this.classifications = new Map();
     const activePaths = new Set();
     const now = Date.now() / 1000;
     const rows = [];
@@ -566,12 +602,32 @@ class Engine {
     this.deniedWatches = [];
     this.offlineWatches = [];
     const watched = new Set(this.watchDirs());
-    for (const dir of watched) {
+    // Keep macOS dataless detection in Rust. Limit subprocesses and consume in source order.
+    const listings = new Map();
+    const ordered = new Map();
+    const inOrder = () => Array.from(watched).flatMap(dir => ordered.get(dir) || []);
+    const firstPass = interactive && !this.scannedAt && onPartial && watched.size > 1;
+    const roots = watched.values();
+    const launch = () => {
+      const {done, value: folder} = roots.next();
+      if (done) return;
+      const cloud = isICloudDrivePath(folder);
+      const request = rust.binaryPath() ? rust.run({command: 'inventory', folder, cloud})
+        : cloud ? Promise.reject(new Error('iCloud 目录需要原生核心')) : fs.promises.readdir(folder);
+      listings.set(folder, request.catch(error => ({ error })).then(inventory => ({ folder, inventory })));
+    };
+    for (let i = 0; i < 3; i++) launch();
+    while (listings.size) {
+      // A stalled mount must not hide the first local source. Never commit partial ledgers.
+      const { folder: dir, inventory } = await Promise.race(listings.values());
+      listings.delete(dir);
+      launch();
       const cloud = isICloudDrivePath(dir);
+      const start = rows.length;
       let names;
       let dataless = new Set();
       try {
-        const inventory = rust.binaryPath() ? await rust.run({ command: 'inventory', folder: dir, cloud }) : fs.readdirSync(dir);
+        if (inventory.error) throw inventory.error;
         names = Array.isArray(inventory) ? inventory : inventory.names;
         dataless = new Set(inventory.dataless);
       } catch (err) {
@@ -596,7 +652,7 @@ class Engine {
       let i = 0;
       for (const name of names) {
         i += 1;
-        if (i % 32 === 0) await new Promise((resolve) => setImmediate(resolve));
+        if (i % 64 === 0) await new Promise(resolve => setTimeout(resolve, 0));
         if (onProgress) onProgress(i, names.length, name);
         const p = path.join(dir, name);
         let st;
@@ -616,8 +672,14 @@ class Engine {
             continue;
           }
           activePaths.add(file);
-          const cls = await this.classifyFile(file, displayName, legacyName ? undefined : size,
-            this.scanIdentity(st), { nameOnly: true });
+          const identity = this.scanIdentity(st);
+          const hit = this.classifications.get(file);
+          const defer = interactive && (hit?.identity !== identity || !hit.nameOnly);
+          const bytes = legacyName ? undefined : size;
+          if (defer) pending.push({ file, name: displayName, size: bytes, identity, nameOnly: true,
+            placeholder: p, cache: this.classifications });
+          const cls = defer ? { rule: 'default' }
+            : await this.classifyFile(file, displayName, bytes, identity, { nameOnly: true });
           const suggestion = cls.rule !== 'default' && (!isDir || ['project-handoff', 'course-material'].includes(cls.rule))
             ? this.destinationFor(cls, file) : null;
           const key = this.fileKey(st);
@@ -625,14 +687,14 @@ class Engine {
           if (!rec || (rec.fileKey && !this.sameCloudFile(st, rec.fileKey) && (!legacyName || rec.placeholder === p))) {
             rec = { first_seen: now, size, mtime: Math.floor(st.mtimeMs / 1000) };
           }
-          rec = staged[file] = { ...rec, fileKey: key, placeholder: p };
+          if (rec.fileKey !== key || rec.placeholder !== p) rec = staged[file] = { ...rec, fileKey: key, placeholder: p };
           const review = rec.review;
           const held = review?.file === key && (review.ignored || review.hold_until > now);
           const assigned = this.destinationGroup(rec.assigned) ? rec.assigned : null;
           const queue = this.routing.queueState(cls.rule, now, rec.first_seen, Boolean(assigned),
             Boolean(suggestion), Boolean(rec.ignore_suggestion));
           const adopted = queue.state === 'adopted';
-          const expired = queue.state === 'due_bin' && !isDir && !rec.assigned;
+          const expired = !defer && queue.state === 'due_bin' && !isDir && !rec.assigned;
           rows.push({ name: displayName, path: file, size, size_h: legacyName || isDir ? '—' : human(size),
             is_dir: isDir, state: held ? (review.ignored ? 'skipped' : 'held') : 'cloud',
             note: held ? (review.ignored ? '已忽略' : '保留中') : '仅在 iCloud 中',
@@ -669,7 +731,11 @@ class Engine {
           staged[p] = rest;
         }
         activePaths.add(p);
-        const cls = await this.classifyFile(p, name, size, identity, { nameOnly: isDir });
+        const hit = this.classifications.get(p);
+        const defer = interactive && (hit?.identity !== identity || hit.nameOnly !== isDir);
+        if (defer) pending.push({ file: p, name, size, identity, nameOnly: isDir, cache: this.classifications });
+        const cls = defer ? { rule: this.routing.matchRule(name, size) ?? 'default' }
+          : await this.classifyFile(p, name, size, identity, { nameOnly: isDir });
         const suggestion = cls.rule !== 'default' && (!isDir || ['project-handoff', 'course-material'].includes(cls.rule))
           ? this.destinationFor(cls, p) : null;
         const recognition = cls.recognition;
@@ -687,6 +753,14 @@ class Engine {
         }
 
         const assigned = this.destinationGroup(rec.assigned) ? rec.assigned : null;
+        if (defer && !assigned) {
+          // Never infer expiry, auto-adoption or a destination from incomplete data.
+          rows.push({ name, path: p, size, size_h: human(size), is_dir: isDir,
+            scanIdentity: identity, selectionIdentity: this.selectionIdentity(st),
+            rule: cls.rule, state: 'pending', assigned: false, adopted: false, dest: null,
+            suggestion: null, note: '正在识别', due: '待分配', days_left: null });
+          continue;
+        }
         const queue = this.routing.queueState(cls.rule, now, rec.first_seen, Boolean(assigned),
           Boolean(suggestion), Boolean(rec.ignore_suggestion));
         if (assigned) {
@@ -721,14 +795,20 @@ class Engine {
           state: queue.state === 'due_bin' && !expired ? 'pending' : queue.state,
         });
       }
+      ordered.set(dir, rows.slice(start));
+      if (firstPass && rows.length && listings.size) onPartial(inOrder());
     }
+    this.assertConfigCurrent();
     const next = { ...this.state, files: staged };
-    ledger.saveState(next);
+    // Recognition-only refreshes normally have no ledger changes.
+    if (!this.scannedAt || Object.keys(staged).length !== Object.keys(this.state.files).length ||
+        Object.keys(staged).some(p => staged[p] !== this.state.files[p])) ledger.saveState(next);
     this.state = next;
     for (const p of this.classifications.keys()) if (!activePaths.has(p)) this.classifications.delete(p);
-    this.lastRows = rows;
+    this.pendingRecognition = pending;
+    this.lastRows = inOrder();
     this.scannedAt = Date.now();
-    return rows;
+    return this.lastRows;
   }
 
   archivePreview(source) {
@@ -872,9 +952,9 @@ class Engine {
 
   // ---- 分配：目标枚举与手工归位 -------------------------------------------
 
-  listDirs(root) {
+  async listDirs(root) {
     try {
-      return fs.readdirSync(root, { withFileTypes: true })
+      return (await fs.promises.readdir(root, { withFileTypes: true }))
         .filter((e) => e.isDirectory() && !e.name.startsWith('.'))
         // 「待分类 / 待归类 / 未匹配」是箱体不是去向：不进可拖放列表
         .filter((e) => !BIN_NAMES.has(e.name) && !isProtectedPackage(e.name, this.cfg.guards))
@@ -882,7 +962,7 @@ class Engine {
     } catch (_) { return []; }
   }
 
-  groups() {
+  async groups() {
     const od = this.expand(this.cfg.paths.onedrive);
     const defs = [
       { key: 'course', label: '课程', root: path.join(od, 'Courses') },
@@ -892,7 +972,8 @@ class Engine {
       { key: 'inbox', label: '收件箱', root: this.expand(this.cfg.paths.inbox) },
       { key: 'document', label: '文档', root: path.join(HOME, 'Documents') },
     ];
-    return defs.map((g) => ({ ...g, dirs: this.listDirs(g.root) })).filter((g) => g.dirs.length);
+    const groups = await Promise.all(defs.map(async g => ({ ...g, dirs: await this.listDirs(g.root) })));
+    return groups.filter(g => g.dirs.length);
   }
 
   /* —— 自学习账本 ————————————————————————————————— */
@@ -938,7 +1019,7 @@ class Engine {
         const prev = L.by_course[code] || { dest: destDir, count: 0 };
         entry.dest = destDir;
         entry.count = (prev.dest === destDir ? prev.count : 0) + 1;
-        if (L.by_course[code]?.dest !== destDir) this.classifications.clear();
+        if (L.by_course[code]?.dest !== destDir) this.classifications = new Map();
         L.by_course[code] = entry;
         kind = 'course';
       } else if (ext) {
@@ -1001,6 +1082,19 @@ class Engine {
    * 物理移动仍由原归档周期触发（archive 时对到期文件执行 place）。
    */
   assign(src, destDir, { learn = true } = {}) {
+    this.assertConfigCurrent();
+    const previous = this.state;
+    this.state = { ...previous, files: { ...previous.files }, targets: { ...previous.targets },
+      learned: structuredClone(previous.learned) };
+    if (previous.files[src]) this.state.files[src] = { ...previous.files[src] };
+    const rollback = error => { this.state = previous; throw error; };
+    try {
+      const result = this.assignChecked(src, destDir, learn);
+      return result?.then ? result.catch(rollback) : result;
+    } catch (error) { return rollback(error); }
+  }
+
+  assignChecked(src, destDir, learn) {
     validatePath(src);
     validatePath(destDir);
     if (!destDir.startsWith(HOME + path.sep)) throw new Error('目标路径无效');
@@ -1009,7 +1103,7 @@ class Engine {
       throw new Error('只处理监视文件夹中的文件');
     }
     const cloud = this.lastRows.find((row) => row.path === src && row.state === 'cloud');
-    const job = cloud && this.prepareCloudFile(src, cloud.scanIdentity);
+    const job = cloud && this.prepareCloudFile(src, cloud.scanIdentity, { directoryCheck: true });
     const st = stat(job?.placeholder || src);
     if (!st || (!st.isFile() && !st.isDirectory())) throw new Error('文件不存在或类型不受支持');
     if (st.isDirectory() && this.containsWatch(src)) throw issue('WATCH_DIR', '无法归档监视文件夹');
@@ -1019,7 +1113,11 @@ class Engine {
     if (this.state.files[src]?.review && this.fileKey(st) === this.state.files[src].review.file) {
       throw issue('REVIEW_PAUSED', '请先在文件菜单恢复整理');
     }
-    if (isBinDir(destDir) || path.dirname(src) === destDir) {
+    const parent = path.dirname(src);
+    const origin = stat(parent);
+    const target = stat(destDir);
+    if (isBinDir(destDir) || parent === destDir || (origin && target?.isDirectory()
+      && this.fileKey(target) === this.fileKey(origin))) {
       const rec = this.state.files[src];
       if (rec) {
         delete rec.assigned;
@@ -1040,19 +1138,22 @@ class Engine {
     rec.assigned_at = Date.now();
     // 目标卡常驻：哪怕文件归档走了，文件夹也不会从界面上消失
     this.state.targets[destDir] = Date.now();
-    return this.finishAssignment(src, destDir, learn && !cloud && !st.isDirectory());
+    return this.finishAssignment(src, destDir, learn && !cloud && !st.isDirectory(), this.scanIdentity(st));
   }
 
-  async finishAssignment(src, destDir, learn) {
+  async finishAssignment(src, destDir, learn, version) {
     if (learn) {
       const name = path.basename(src);
       await this.learn(src, name, destDir);
       try {
-        if (await this.semantic.remember(src, name, destDir)) this.classifications.clear();
+        if (await this.semantic.remember(src, name, destDir)) this.classifications = new Map();
       } catch (err) {
         events.record('semantic.learn', err);
       }
     }
+    const live = stat(this.state.files[src].placeholder || src);
+    if (!live || this.scanIdentity(live) !== version) throw issue('FILE_CHANGED', '文件已变化，请刷新');
+    this.assertConfigCurrent();
     this.saveState();
     return { status: 'assigned', dst: destDir, receipt: null };
   }
@@ -1062,8 +1163,8 @@ class Engine {
    * 只记账不搬文件——物理移动仍由 7 天暂存逻辑管辖。
    * 没有明确去向（箱体规则 / 零证据）的文件留在待分配，不强行安放；逐个 try/catch，单文件失败不影响其余。
    */
-  async assignAll(source, expected) {
-    const rows = await this.scan();
+  async assignAll(source, expected, interactive = false) {
+    const rows = await this.scan(null, interactive);
     const selected = Array.isArray(expected) ? new Map(expected.map(({ path, version }) => [path, version])) : null;
     const pending = rows.filter((r) => !['skipped', 'held'].includes(r.state) && !r.assigned && r.suggestion
       && (!source || path.dirname(r.path) === source) && (!selected || selected.has(r.path)));

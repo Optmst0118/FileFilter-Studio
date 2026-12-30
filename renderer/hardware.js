@@ -107,8 +107,8 @@ const hardware = (() => {
       + '" data-flow-file="' + file + '" data-value="' + file + '"'
       + (row.isDir ? ' data-folder-context="' + file + '"' : '')
       + (interactive ? ' aria-pressed="false"' : '')
-      + (interactive && !preview && !row.review && !row.moving && row.state !== 'skipped' ? ' draggable="true"' : '')
-      + (row.moving ? ' aria-busy="true"' : '')
+      + (interactive && !preview && !row.review && !row.saving && !row.moving && row.state !== 'skipped' ? ' draggable="true"' : '')
+      + (row.moving || row.saving ? ' aria-busy="true"' : '')
       + ' title="' + ui.esc(label) + '" aria-label="' + ui.esc((preview && !cloud ? '预览 ' : '') + label) + '">'
       + ui.fileIcon(row, true) + (detail ? '<span class="flow-file-copy"><strong>' + ui.esc(row.name)
       + '</strong><small>' + ui.esc([cloud ? row.note : row.size, source].filter(Boolean).join(' · ')) + '</small></span>' : summary)
@@ -125,7 +125,7 @@ const hardware = (() => {
   function renderDrawer(folder, selected, sources) {
     drawer.inert = !folder;
     if (!folder) return;
-    const key = JSON.stringify([folder.path, sources, folder.rows.map(({ path, name, version, review, moving }) => [path, name, version, review, moving])]);
+    const key = JSON.stringify([folder.path, folder.scope, sources, folder.rows.map(({ path, name, version, review, moving, saving }) => [path, name, version, review, moving, saving])]);
     if (drawerKey !== key) {
       drawerKey = key;
       const sameFolder = drawerPath === folder.path;
@@ -133,17 +133,21 @@ const hardware = (() => {
       const focused = drawerList.contains(document.activeElement) ? document.activeElement.dataset.flowFile : null;
       drawerPath = folder.path;
       const title = document.getElementById('flow-file-title');
-      title.textContent = ui.leaf(folder.path);
-      title.title = folder.path;
+      const pending = folder.path === 'pending';
+      drawer.toggleAttribute('data-pending', pending);
+      drawer.querySelector('[data-action="flow-open-folder"]').hidden = pending;
+      drawerList.setAttribute('aria-label', pending ? '待分配文件' : '待归档文件');
+      title.textContent = pending ? '待分配' : ui.leaf(folder.path);
+      title.title = pending ? folder.scope : folder.path;
       const path = document.getElementById('flow-file-path');
-      path.textContent = folder.path;
-      path.title = folder.path;
+      path.textContent = pending ? folder.scope : folder.path;
+      path.title = path.textContent;
       const count = document.getElementById('flow-file-count');
       count.textContent = ui.integer(folder.rows.length);
       const cloudCount = folder.rows.filter((row) => row.state === 'cloud').length;
       count.setAttribute('aria-label', cloudCount
-        ? count.textContent + ' 个文件，其中 ' + ui.integer(cloudCount) + ' 个为云端建议'
-        : count.textContent + ' 个待归档文件');
+        ? count.textContent + ' 个文件，其中 ' + ui.integer(cloudCount) + ' 个仅在云端'
+        : count.textContent + (pending ? ' 个待分配文件' : ' 个待归档文件'));
       drawerList.innerHTML = folder.rows.map((row) => fileButton(row, {
         interactive: true, detail: true, source: sources.length ? flow.sourceLabel(row.origin, sources) : '',
       })).join('');
@@ -154,15 +158,39 @@ const hardware = (() => {
     select(drawerList, selected);
   }
 
+  function syncCards(items, keys, interactive, more) {
+    const keep = new Set(keys);
+    const existing = new Map();
+    for (const child of Array.from(screenFiles.children)) {
+      if (keep.has(child.renderKey)) existing.set(child.renderKey, child);
+      else child.remove();
+    }
+    items.forEach((row, i) => {
+      const key = keys[i];
+      let node = existing.get(key);
+      const before = screenFiles.children[i] || null;
+      if (!node) {
+        const template = document.createElement('template');
+        template.innerHTML = fileButton(row, { interactive });
+        node = template.content.firstElementChild;
+        node.renderKey = key;
+      }
+      if (node !== before) screenFiles.insertBefore(node, before);
+    });
+    if (more) screenFiles.insertAdjacentHTML('beforeend', ui.button('screen-more', '显示更多'));
+    if (!items.length) screenFiles.innerHTML = '<span class="screen-empty">没有文件</span>';
+  }
+
   function renderScreen(screen) {
     lastScreen = screen;
     const { rows, name, path, file, interactive, selected } = screen;
     const count = document.getElementById('screen-count');
-    count.textContent = ui.integer(rows.length).padStart(2, '0');
+    const total = ui.integer(rows.length).padStart(2, '0');
+    if (count.textContent !== total) count.textContent = total;
     count.setAttribute('aria-label', ui.integer(rows.length) + ' 个文件');
     const folder = document.getElementById('screen-folder');
     folder.hidden = !name;
-    folder.textContent = name;
+    if (folder.textContent !== name) folder.textContent = name;
     folder.title = path ? ui.shortPath(path) : name;
 
     const context = JSON.stringify([name, path, interactive]);
@@ -174,16 +202,15 @@ const hardware = (() => {
       listScroll = screenFiles.scrollLeft;
     }
     const items = file ? [file] : rows.slice(0, limit);
-    const key = JSON.stringify([context, file?.path, rows.length,
-      items.map((row) => [row.path, row.name, row.version, row.review, row.state, row.suggestion, row.moving])]);
+    const keys = items.map(row => JSON.stringify([interactive, row.path, row.version, row.isDir, row.review,
+      row.moving, row.saving, row.state === 'cloud' ? [row.dest, row.suggestion, row.note] : row.state === 'skipped']));
+    const key = JSON.stringify([context, file?.path, rows.length, keys]);
     if (key === filesKey) { select(screenFiles, selected); return; }
     filesKey = key;
     if (file) {
       screenFiles.innerHTML = fileButton(file, { preview: true, interactive });
     } else {
-      screenFiles.innerHTML = items.map((row) => fileButton(row, { interactive })).join('')
-        + (rows.length > limit ? ui.button('screen-more', '显示更多') : '')
-        + (!items.length ? '<span class="screen-empty">没有文件</span>' : '');
+      syncCards(items, keys, interactive, rows.length > limit);
     }
     screenFiles.classList.toggle('show-preview', Boolean(file));
     screenFiles.scrollLeft = file ? 0 : listScroll;

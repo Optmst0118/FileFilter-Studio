@@ -1,5 +1,5 @@
 'use strict';
-const { app, BrowserWindow, ipcMain, shell, dialog, nativeTheme, nativeImage, Tray, Menu } = require('electron');
+const { app, BrowserWindow, ipcMain, shell, dialog, nativeTheme, nativeImage, Tray, Menu, powerMonitor } = require('electron');
 const path = require('path');
 const fs = require('fs');
 const { execFile } = require('child_process');
@@ -72,6 +72,8 @@ let backgroundError = null;
 let queueScanning = false;
 let queueScanFailed = false;
 let fatal = false;
+let quitting = false;
+const fastInbox = process.env.FF_SERIAL_SCAN !== '1';
 let taskTail = Promise.resolve();
 const pendingJobs = new Set();
 const cloudMoves = new Set();
@@ -95,7 +97,7 @@ function showBackground(event, message, err) {
 }
 
 function runBackground(event, fn) {
-  if (pendingJobs.has(event) || fatal) return;
+  if (pendingJobs.has(event) || fatal || quitting) return;
   pendingJobs.add(event);
   serial(fn).catch((err) => {
     const message = err.ffCode === 'CONFIG_CHANGED' ? err.message : '后台任务失败';
@@ -191,7 +193,7 @@ function updateTrayMenu() {
 function runTrayAction(action, folder) {
   if (action === 'scan') rescan().catch((err) => showBackground('tray.scan', '未能完成扫描', err));
   else if (action === 'quit') app.quit();
-  else if (action === 'route' && engine.lastRows.some((row) => row.dest === folder)) openView('inbox', folder);
+  else if (action === 'route' && engine.lastRows.some(row => routeGroup(row) === folder)) openView('inbox', folder);
   else if (['inbox', 'activity', 'settings'].includes(action)) openView(action);
 }
 
@@ -268,11 +270,23 @@ function createWindow(showOnReady = !SILENT) {
     engine?.archiveOps.previews.clear();
   });
   win.loadFile(path.join(__dirname, 'renderer', 'index.html'), {
-    query: { t: resolved, s: themeSource },
+    query: { t: resolved, s: themeSource, p: 'darwin' },
   }).catch((err) => {
     if (!current.isDestroyed()) failApp('renderer.load', err, '界面无法加载。');
   });
-  win.once('ready-to-show', () => { if (showOnReady) win.show(); });
+  let revealed = false;
+  const reveal = () => {
+    if (revealed || current.isDestroyed()) return;
+    revealed = true;
+    if (showOnReady) current.show();
+  };
+  current.once('ready-to-show', reveal);
+  current.webContents.once('did-finish-load', reveal);
+  current.on('close', event => {
+    if (quitting || fatal || current.webContents.isCrashed() || !(nativeStatusMenu || tray)) return;
+    event.preventDefault();
+    current.hide();
+  });
   if (process.argv.includes('--dev')) win.webContents.openDevTools({ mode: 'detach' });
   if (process.argv.includes('--shot')) {
     setTimeout(async () => {
@@ -288,7 +302,7 @@ function createWindow(showOnReady = !SILENT) {
           await new Promise((r) => setTimeout(r, 450));
         }
         const img = await win.webContents.capturePage();
-        fs.writeFileSync('/tmp/ff-shot.png', img.toPNG());
+        fs.writeFileSync(process.env.FF_SHOT_PATH || '/tmp/ff-shot.png', img.toPNG());
         console.log('shot saved');
       } catch (err) { events.record('debug.screenshot', err); app.exit(1); return; }
       app.quit();
@@ -309,15 +323,15 @@ function previewableFile(p, downloadedVersion) {
     && (row.state !== 'cloud' || verifiedCloud))) return null;
   const st = fs.lstatSync(p, { throwIfNoEntry: false });
   if (!st?.isFile() || !st.size || st.blocks === 0) return null;
-  if (downloadedVersion && (!verifiedCloud || downloadedVersion !== engine.scanIdentity(st)
-    || rust.moduleBinding().isDataless(p))) return null;
+  if (rust.moduleBinding().isDataless(p)) return null;
+  if (downloadedVersion && (!verifiedCloud || downloadedVersion !== engine.scanIdentity(st))) return null;
   const name = path.basename(p).toLowerCase();
   if (engine.cfg.guards.skip_ext.some((ext) => name.endsWith(ext.toLowerCase()))) return null;
   return st;
 }
 
 async function imageFor(p, ext, bytes, bounds) {
-  if (directImageTypes.has(ext) && bytes <= 8 * 1024 * 1024) {
+  if ((!fastInbox || bounds.width > 128) && directImageTypes.has(ext) && bytes <= 8 * 1024 * 1024) {
     const image = nativeImage.createFromPath(p);
     if (!image.isEmpty()) {
       const { width, height } = image.getSize();
@@ -418,17 +432,17 @@ function routeGroup(row) {
     ? row.dest : row.suggestion);
 }
 
-function folderKnown(folder) {
+async function folderKnown(folder) {
   if (typeof folder !== 'string' || isProtectedPackage(folder, engine.cfg.guards)) return false;
   return engine.watchDirs().includes(folder)
     || discoveredFolders.has(folder)
     || engine.lastRows.some((row) => (row.is_dir && row.path === folder) || row.dest === folder || row.suggestion === folder || routeGroup(row) === folder)
     || engine.recentTargets(14).some((target) => target.path === folder)
-    || engine.groups().some((group) => group.dirs.includes(folder));
+    || (await engine.groups()).some((group) => group.dirs.includes(folder));
 }
 
 async function folderChildren(folder) {
-  if (!folderKnown(folder)) throw new Error('文件夹不在当前视图');
+  if (!(await folderKnown(folder))) throw new Error('文件夹不在当前视图');
   const root = discoveredFolders.get(folder) || folder;
   const choices = await rust.run({ command: 'children', folder, root });
   for (const child of choices) discoveredFolders.set(child.path, root);
@@ -488,7 +502,7 @@ async function fileContext({ file, x, y } = {}) {
 async function folderContext({ folder, origin, related: showRelated, selected, x, y } = {}) {
   const sources = origin ? engine.watchDirs().filter((dir) => (!folder || folder === dir)
     && (folderExists(dir) || isICloudDrivePath(dir))) : [];
-  if (!origin && !folderKnown(folder)) return null;
+  if (!origin && !(await folderKnown(folder))) return null;
   const commands = [];
   let picked = null;
   const item = (label, action, target) => ({ label, click: () => { picked = { action, target }; } });
@@ -534,7 +548,7 @@ function pushChanged() { send('ff:changed'); }
 
 async function downloadCloud(target) {
   const listed = engine.lastRows.some((row) => row.path === target && row.state === 'cloud');
-  if (!isICloudDrivePath(target) || (!listed && !folderKnown(target))) {
+  if (!isICloudDrivePath(target) || (!listed && !(await folderKnown(target)))) {
     throw new Error('此 iCloud 项目不在当前收件箱');
   }
   await requestCloudDownload(target);
@@ -646,7 +660,7 @@ async function archiveBatch(prepare, automatic = false) {
     }
     const result = await engine.archiveOps.execute(engine.archiveOps.readyPlans(plans), archiveProgress);
     if (result.count) showArchiveMovement(result, automatic);
-    await updateQueue();
+    await updateQueue({ quiet: fastInbox });
     return result;
   }));
 }
@@ -679,10 +693,88 @@ async function moveCloudFile({ file, folder, version } = {}) {
   }
 }
 
-async function updateQueue({ auto = false } = {}) {
-  queueScanning = true;
-  updateTrayMenu();
-  send('ff:scanning', true);
+// Only publication uses the mutation queue. OCR and inference never hold it.
+let recognitionStart;
+let recognitionAfter = 0;
+let retryGeneration;
+function scheduleRecognition() {
+  if (!fastInbox || quitting || fatal || recognitionStart || recognizing) return;
+  recognitionStart = setTimeout(() => {
+    recognitionStart = null;
+    recognizeInbox();
+  }, Math.max(0, recognitionAfter - Date.now()));
+}
+let recognizing = false;
+let recognitionTimer;
+let initialRows;
+const deferredAuto = new Map();
+function publishRecognition(delay) {
+  if (quitting || fatal || (recognitionTimer && delay)) return;
+  clearTimeout(recognitionTimer);
+  recognitionTimer = setTimeout(() => {
+    recognitionTimer = null;
+    serial(() => updateQueue({ quiet: true })).catch(err =>
+      showBackground('recognition.publish', '刷新识别结果失败', err));
+  }, delay);
+}
+
+async function recognizeInbox() {
+  if (!fastInbox || recognizing || quitting || fatal) return;
+  recognizing = true;
+  let changed = false;
+  const cache = engine.classifications;
+  let started = new Map();
+  let incomplete = false;
+  try {
+    await engine.ensureSyllabus();
+    if (engine.semCfg.enabled !== false && engine.semantic.directoryStamp === null) {
+      if (await engine.semantic.prepareScan() && cache.size) engine.classifications = new Map();
+    }
+    // The syllabus can replace the cache while an inventory is awaiting a root.
+    // Rebuild jobs against the new generation before dispatching any of them.
+    const jobs = engine.pendingRecognition.slice();
+    started = new Map(jobs.map(job => [job.file, job.identity]));
+    if (cache !== engine.classifications || jobs.some(job => job.cache !== cache)) {
+      changed = true;
+      return;
+    }
+    let next = 0;
+    async function worker() {
+      while (next < jobs.length && !quitting && !fatal && cache === engine.classifications) {
+        const job = jobs[next++];
+        try {
+          if (await engine.recognize(job)) {
+            changed = true;
+            publishRecognition(400);
+          } else incomplete = true;
+        } catch (err) { incomplete = true; events.record('recognition.file', err); }
+        // Yield in small batches even when Electron has no native IO to wake it.
+        if (next % 12 === 0) await delay(1);
+      }
+    }
+    await Promise.all(Array.from({ length: Math.min(3, jobs.length) }, worker));
+  } catch (err) {
+    started = new Map(engine.pendingRecognition.map(job => [job.file, job.identity]));
+    incomplete = true;
+    showBackground('recognition.prepare', '读取课程词表失败', err);
+  } finally {
+    recognizing = false;
+    if (changed || cache !== engine.classifications || engine.pendingRecognition.some(job =>
+      !started.has(job.file) || started.get(job.file) !== job.identity)) publishRecognition(0);
+    else if (incomplete && retryGeneration !== cache) {
+      // Recheck transient file changes once. Persistent failures wait for a watcher or timer.
+      retryGeneration = cache;
+      publishRecognition(450);
+    }
+  }
+}
+
+async function updateQueue({ auto = false, quiet = false } = {}) {
+  if (!quiet) {
+    queueScanning = true;
+    updateTrayMenu();
+    send('ff:scanning', true);
+  }
   let progressAt = 0;
   function progress(done, total) {
     if (!win?.isVisible() || win.isMinimized()) return;
@@ -692,10 +784,34 @@ async function updateQueue({ auto = false } = {}) {
     send('ff:progress', { kind: 'scan', done, total });
   }
   try {
-    const rows = await engine.scan(progress);
-    if (auto && engine.autoArchive && !automaticArchive) {
-      automaticArchive = archiveBatch(() => engine.autoArchive && !engine.archiveOps.reviewing()
-        ? engine.archiveOps.build(engine.lastRows.filter((row) => !cloudMoves.has(row.path))) : [], true)
+    const rows = await engine.scan(quiet ? null : progress, fastInbox, partial => {
+      initialRows = partial;
+      pushChanged();
+    });
+    initialRows = null;
+    scheduleRecognition();
+    // Carry only identities seen at the scheduled tick over to recognition publications.
+    // A manual refresh alone never authorizes a move or cloud download.
+    if (!engine.autoArchive) deferredAuto.clear();
+    else if (auto) for (const row of rows) {
+      if (row.scanIdentity && row.state !== 'cloud') deferredAuto.set(row.path, row.scanIdentity);
+    }
+    if (deferredAuto.size && !automaticArchive && engine.autoArchive) {
+      const waiting = new Set(engine.pendingRecognition.map(job => job.file));
+      const eligible = new Map();
+      for (const row of rows) {
+        if (!deferredAuto.has(row.path)) continue;
+        if (row.scanIdentity === deferredAuto.get(row.path)) {
+          if (waiting.has(row.path) && !row.assigned) continue;
+          if (['due', 'due_bin'].includes(row.state)) eligible.set(row.path, row.scanIdentity);
+        }
+        deferredAuto.delete(row.path);
+      }
+      for (const file of deferredAuto.keys()) if (!waiting.has(file)) deferredAuto.delete(file);
+      if (eligible.size) automaticArchive = archiveBatch(() => engine.autoArchive && !engine.archiveOps.reviewing()
+        ? engine.archiveOps.build(engine.lastRows.filter(row => !cloudMoves.has(row.path)
+          && row.state !== 'cloud' && eligible.has(row.path) && eligible.get(row.path) === row.scanIdentity))
+          .filter(plan => !plan.cloud) : [], true)
         .then((result) => {
           if (result.failed) showBackground('background.archive', '部分文件未能自动归档', { ffCode: 'ARCHIVE_INCOMPLETE' });
           else if (result.count && backgroundError) {
@@ -704,7 +820,10 @@ async function updateQueue({ auto = false } = {}) {
           }
         })
         .catch((error) => showBackground('background.archive', error.message || '自动归档未完成', error))
-        .finally(() => { automaticArchive = null; });
+        .finally(() => {
+          automaticArchive = null;
+          if (deferredAuto.size && !recognizing) publishRecognition(0);
+        });
     }
     engine.semantic.flushCache();
     for (const dir of engine.offlineWatches) {
@@ -716,12 +835,14 @@ async function updateQueue({ auto = false } = {}) {
     queueScanFailed = false;
     return rows;
   } catch (err) {
+    initialRows = null;
+    deferredAuto.clear();
     queueScanFailed = true;
     throw err;
   } finally {
     queueScanning = false;
     updateTrayMenu();
-    send('ff:scanning', false);
+    if (!quiet) send('ff:scanning', false);
   }
 }
 
@@ -739,7 +860,7 @@ function scheduleAuto() {
 
 /* —— 文件监听：保存进下载目录后尽快处理 ——
    浏览器/网盘写文件是渐进的，立刻读会拿到半截内容，所以引擎有 min_age_seconds 保护。
-   监听器在事件后 2.5s 扫一次（老文件即时处理），若有文件还太新，
+   监听器在事件后短暂防抖 扫一次（老文件即时处理），若有文件还太新，
    再在它「满龄」后补扫一次 —— 保证保存后 1 分钟内一定被处理。 */
 const watchHandles = new Map();
 let watchDebounce = 0;
@@ -765,7 +886,7 @@ function onWatchEvent() {
     const rows = await updateQueue();
     const young = rows.some((r) => r.state === 'skipped' && r.note && r.note.includes('刚写入'));
     if (young) watchOnce((Number(engine.cfg.min_age_seconds ?? 30) + 8) * 1000);
-  }), 2500);
+  }), fastInbox ? 220 : 2500);
 }
 
 function startWatcher() {
@@ -799,9 +920,11 @@ function registerIpc() {
   });
 
   handle('ff:snapshot', async (view) => {
-    const rows = engine.lastRows;
+    const rows = initialRows || engine.lastRows;
     const base = {
       scannedAt: engine.scannedAt,
+      partial: Boolean(initialRows),
+      recognizing: engine.pendingRecognition.length,
       scanning: Boolean(engine.scanning),
       overview: engine.overview(rows),
       background_error: backgroundError,
@@ -853,7 +976,7 @@ function registerIpc() {
 
   const updateAfter = (fn) => async (...args) => {
     const result = await fn(...args);
-    await updateQueue();
+    await updateQueue({ quiet: fastInbox });
     return result;
   };
 
@@ -901,9 +1024,25 @@ function registerIpc() {
   handle('ff:due-context', dueContext);
   handle('ff:review-file', updateAfter((payload) => engine.reviewFile(payload.path, payload.action, payload.version)), true);
 
-  handle('ff:assign', updateAfter((payload) => engine.assign(payload.path, payload.dest)), true);
-  handle('ff:accept-suggestion', updateAfter((payload) => engine.acceptSuggestion(payload.path, payload.dest)), true);
-  handle('ff:assignAll', updateAfter((source, selected) => engine.assignAll(source, selected)), true);
+  function checkVersion(file, version) {
+    if (!version) return;
+    const row = engine.lastRows.find(r => r.path === file);
+    if (row?.state === 'cloud' || (row?.is_dir && isICloudDrivePath(file))) {
+      engine.prepareCloudFile(file, version, { directoryCheck: true });
+      return;
+    }
+    const st = fs.lstatSync(file, { throwIfNoEntry: false });
+    if (!st || engine.scanIdentity(st) !== version) throw issue('FILE_CHANGED', '文件已变化，请刷新后重试');
+  }
+  handle('ff:assign', updateAfter(payload => {
+    checkVersion(payload.path, payload.version);
+    return engine.assign(payload.path, payload.dest);
+  }), true);
+  handle('ff:accept-suggestion', updateAfter(payload => {
+    checkVersion(payload.path, payload.version);
+    return engine.acceptSuggestion(payload.path, payload.dest);
+  }), true);
+  handle('ff:assignAll', updateAfter((source, selected) => engine.assignAll(source, selected, fastInbox)), true);
   handle('ff:mkdir', async (payload) => engine.makeDir(payload.parent, payload.name), true);
 
   handle('ff:pick-dir', async () => {
@@ -918,9 +1057,10 @@ function registerIpc() {
   handle('ff:receipt-detail', (file) => engine.archiveOps.detail(file));
   handle('ff:rollback', updateAfter((file, item) => engine.rollback(file, item)), true);
 
-  handle('ff:trash', async (paths) => {
+  handle('ff:trash', async (paths, version) => {
     const list = [...new Set((Array.isArray(paths) ? paths : [paths]).filter(Boolean))].slice(0, 40);
     if (!list.length) throw new Error('没有选择文件');
+    if (list.length === 1) checkVersion(list[0], version);
     const jobs = list.flatMap((file) => {
       const row = engine.lastRows.find((item) => item.path === file);
       return row && (row.state === 'cloud' || (row.is_dir && isICloudDrivePath(file)))
@@ -930,6 +1070,7 @@ function registerIpc() {
       for (const job of jobs) {
         if (!engine.downloadedCloudFile(job)) throw issue('FILE_CHANGED', 'iCloud 项目已变化，请刷新');
       }
+      if (!jobs.length && list.length === 1) checkVersion(list[0], version);
       return engine.trash(list);
     })));
   });
@@ -964,6 +1105,7 @@ function registerIpc() {
   });
   handle('ff:watch-remove', updateAfter((dir) => {
     const remaining = engine.watchDirs().filter((watch) => watch !== dir);
+    deferredAuto.clear();
     engine.setWatchDirs(remaining);
     startWatcher();
     return true;
@@ -975,11 +1117,12 @@ function registerIpc() {
       if (Object.hasOwn(patch, key)) next[key] = patch[key];
     }
     if (Object.hasOwn(patch, 'threshold')) next.match_threshold = patch.threshold;
+    deferredAuto.clear();
     engine.saveConfig(next);
     return true;
   }), true);
 
-  handle('ff:clear-cache', async () => engine.clearCache(), true);
+  handle('ff:clear-cache', updateAfter(() => engine.clearCache()), true);
   handle('ff:renderer-error', async () => events.record('renderer.runtime'));
   handle('ff:open-logs', async () => {
     if (fs.existsSync(events.file)) shell.showItemInFolder(events.file);
@@ -1075,16 +1218,20 @@ if (process.env.FF_ALLOW_MULTI !== '1' && !app.requestSingleInstanceLock()) {
   app.whenReady().then(() => {
     themeSource = readThemeSource();
     nativeTheme.themeSource = themeSource;
-    engine = new Engine({ trash: (p) => nativeSettings?.trashFile ? nativeSettings.trashFile(p) : shell.trashItem(p) });
+    engine = new Engine({ reconcileOnScan: fastInbox, trash: (p) => nativeSettings?.trashFile ? nativeSettings.trashFile(p) : shell.trashItem(p) });
     registerIpc();
     if (process.platform === 'darwin') registerTray();
     createWindow();
     registerMenu();
-    win.once('ready-to-show', () => {
-      scheduleAuto();
-      startWatcher();
-      runBackground('background.start', () => updateQueue());
+    scheduleAuto();
+    powerMonitor.on('resume', () => {
+      if (quitting || fatal) return;
+      stopWatcher();
+      runBackground('background.resume', () => updateQueue({ auto: true }));
     });
+    if (!fastInbox) startWatcher();
+    recognitionAfter = Date.now() + 120;
+    runBackground('background.start', () => updateQueue());
     app.on('activate', showWindow);
   }).catch((err) => {
     const detail = err.ffCode === 'INVALID_CONFIG' || /^rules\.json|^state\.json/.test(err.message)
@@ -1106,6 +1253,9 @@ app.on('window-all-closed', () => {
 });
 
 app.on('before-quit', () => {
+  quitting = true;
+  clearTimeout(recognitionStart);
+  clearTimeout(recognitionTimer);
   if (timer) clearInterval(timer);
   stopWatcher();
   engine?.semantic.flushCache({ force: true });

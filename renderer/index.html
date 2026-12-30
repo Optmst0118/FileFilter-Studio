@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy"
         content="default-src 'self'; img-src 'self' data:; media-src 'self' file:; style-src 'self' 'unsafe-inline'; script-src 'self';">
-  <title>FileFilter</title>
+  <title>FileFilter Studio</title>
   <script src="theme.js"></script>
   <link rel="stylesheet" href="styles.css">
   <link rel="stylesheet" href="flow.css">
@@ -55,8 +55,9 @@
       <header class="toolbar">
         <div class="toolbar-title">
           <div id="home-brand" class="home-brand">
-            <span class="symbol i-funnel" aria-hidden="true"></span><h1 id="title">FileFilter</h1>
+            <span class="symbol i-funnel" aria-hidden="true"></span><h1 id="title">FileFilter Studio</h1>
           </div>
+          <h1 id="page-title" hidden></h1>
           <div id="activity-nav" hidden></div>
         </div>
         <div class="toolbar-controls">
@@ -103,12 +104,23 @@
                     <svg id="flow-ribbons" class="flow-ribbons" aria-hidden="true"></svg>
                     <svg id="flow-particles" class="flow-ribbons flow-particles" aria-hidden="true"></svg>
                     <div id="flow-origin"></div>
+                    <div class="pending-node" data-flow-drop="source">
+                      <button type="button" id="flow-pending" class="flow-pending" data-action="flow-pending" data-flow-drop="source">
+                      <span class="symbol i-clock" aria-hidden="true"></span>
+                      <span class="pending-copy"><span>待分配</span><small></small></span>
+                      <strong></strong>
+                      </button>
+                      <button type="button" class="flow-screen-arrow icon-button small" data-action="flow-drawer" data-value="pending"
+                              aria-label="查看待分配文件" title="待分配文件" aria-expanded="false" aria-controls="flow-file-drawer">
+                        <span class="symbol i-chevron" aria-hidden="true"></span>
+                      </button>
+                    </div>
                     <div class="flow-target-bank">
                       <div id="flow-destinations" class="flow-destinations"></div>
                       <button type="button" class="flow-target flow-trash" data-action="flow-trash" data-flow-drop="trash"
-                              title="将文件拖入废纸篓" aria-label="回收站">
+                              title="将文件拖入废纸篓" aria-label="废纸篓">
                         <span class="flow-target-icon"><span class="symbol i-trash" aria-hidden="true"></span></span>
-                        <strong>回收站</strong>
+                        <strong>废纸篓</strong>
                       </button>
                     </div>
                     <section id="folder-tree" class="folder-tree" aria-label="子文件夹" hidden></section>
@@ -119,7 +131,7 @@
                         <button type="button" class="icon-button small" data-action="flow-open-folder" aria-label="在 Finder 中打开文件夹" title="在 Finder 中打开">
                           <span class="symbol i-finder" aria-hidden="true"></span>
                         </button>
-                        <button type="button" class="icon-button small" data-action="flow-close-files" aria-label="关闭待归档文件列表" title="关闭">
+                        <button type="button" class="icon-button small" data-action="flow-close-files" aria-label="关闭文件列表" title="关闭">
                           <span class="symbol i-close" aria-hidden="true"></span>
                         </button>
                         <code id="flow-file-path" class="flow-file-path"></code>

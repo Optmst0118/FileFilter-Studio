@@ -1,10 +1,14 @@
 # FileFilter Studio
 
+<img src="assets/icon-1024.png" width="96" alt="橙色叠层漏斗图标">
+
+**当前源码：1.1.0（build 4）。** [可核验的迭代记录](CHANGELOG.md)。
+
 [English](README.md) · [设计思路](docs/design.md) · [迭代记录](CHANGELOG.md)
 
 FileFilter Studio 是一个 macOS 文件整理工具。打开收件箱，就能看到下载的文件分别要去哪里。把分错的文件拖到正确的文件夹，确认后再一起归档。
 
-![使用虚构文件的流向图](docs/board.png)
+![1.0.0 版使用虚构文件的流向图](docs/board.png)
 
 ## 本地运行
 

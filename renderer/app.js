@@ -16,7 +16,7 @@ const state = {
   boardTargets: new Set(),
   flowFolder: null,
   flowDrawer: null,
-  flowPending: !initialSource,
+  flowPending: false,
   source: initialSource,
   activityTab: 'records',
   openReceipt: null,
@@ -71,7 +71,7 @@ function notify(message, error = false) {
 
 function status() {
   const snapshot = state.snapshots[state.view];
-  const busy = (sheet.open ? '' : state.action) || (state.scanning ? '正在识别…' : '');
+  const busy = (sheet.open ? '' : state.action) || (state.scanning ? '正在扫描…' : '');
   const text = busy || state.error?.message
     || (state.view === 'inbox' && state.mode === 'list' && sourceDenied(snapshot)
       ? sourceOffline(snapshot) ? '监视位置离线' : '需要访问监视文件夹' : '');
@@ -80,7 +80,7 @@ function status() {
   label.hidden = !text;
   label.title = text;
   $('diagnostics').hidden = !state.error;
-  $('progress').hidden = !busy;
+  $('progress').hidden = !busy && !snapshot?.recognizing;
   if (!busy) $('progress').removeAttribute('value');
   const busyQueue = state.scanning || Boolean(state.action);
   document.querySelector('[data-action="refresh"]').disabled = busyQueue;
@@ -88,15 +88,67 @@ function status() {
   $('archive-matched-button').disabled = busyQueue || !state.archiveSelection.length;
 }
 
+let activeAction;
 async function withAction(label, action) {
   if (state.action) { notify(state.action); return; }
+  const token = activeAction = {};
   state.action = label;
   status();
   try { return await action(); }
   catch (err) { notify(err.message || '操作未完成', true); }
   finally {
-    state.action = '';
-    status();
+    if (activeAction === token) {
+      activeAction = null;
+      state.action = '';
+      status();
+    }
+  }
+}
+
+// Project individual edits over fresh snapshots until the main process confirms them.
+// Other files stay interactive, but a second operation on the same file cannot race.
+const editing = new Map();
+let projectedInbox;
+function inboxSnapshot() {
+  const snap = state.snapshots.inbox;
+  if (!snap || !editing.size) return snap;
+  if (projectedInbox?.source === snap) return projectedInbox.value;
+  const rows = [];
+  for (const row of snap.rows) {
+    const edit = editing.get(row.path);
+    if (!edit || row.version !== edit.version) rows.push(row);
+    else if (edit.folder) {
+      const dest = edit.folder === row.origin ? null : edit.folder;
+      rows.push({ ...row, dest, assigned: Boolean(dest), adopted: false, state: row.state === 'cloud' ? 'cloud' : 'pending',
+        routeGroup: dest && (row.suggestion === dest || row.dest === dest ? row.routeGroup || dest : dest),
+        dueState: null, archiveDest: null, suggestion: null, saving: true });
+    }
+  }
+  projectedInbox = { source: snap, value: { ...snap, rows } };
+  return projectedInbox.value;
+}
+
+async function editFile(row, folder, commit) {
+  if (row.moving || row.saving || editing.has(row.path)) throw new Error('此文件正在处理');
+  if (!row.version) {
+    const result = await commit();
+    await refresh();
+    return result;
+  }
+  editing.set(row.path, { folder, version: row.version });
+  projectedInbox = null;
+  activeAction = null;
+  state.action = '';
+  try {
+    if (state.view === 'inbox') renderInbox();
+    return await commit();
+  } finally {
+    try { await refresh(); }
+    finally {
+      editing.delete(row.path);
+      projectedInbox = null;
+      if (state.view === 'inbox') renderInbox();
+    }
   }
 }
 
@@ -116,6 +168,8 @@ function go(view) {
   }
   $('home-brand').hidden = view !== 'inbox';
   document.querySelector('.toolbar').hidden = view === 'settings';
+  $('page-title').hidden = true;
+  $('page-title').textContent = titles[view];
   $('activity-nav').hidden = view !== 'activity';
   syncMode();
   $('search-box').hidden = view !== 'inbox';
@@ -146,7 +200,11 @@ function syncMode() {
 function setMode(mode) {
   if (mode !== 'flow' && mode !== 'list') return;
   state.mode = mode;
-  if (mode !== 'flow') folderTree.hide();
+  if (mode !== 'flow') {
+    folderTree.hide();
+    state.flowDrawer = state.flowFolder = state.flowSelected = null;
+    state.flowPending = false;
+  }
   localStorage.setItem('ff-inbox-view', mode);
   syncMode();
   filterList();
@@ -157,7 +215,10 @@ function renderConsole(group, drawerFolder) {
   const folder = group ? state.flowFolder : null;
   const pending = group && !folder && state.flowPending;
   let rows = state.filtered;
-  if (folder) rows = group.list.find((item) => item.path === folder)?.rows || [];
+  if (folder) {
+    const files = new Set(group.list.find(item => item.path === folder)?.rows || []);
+    rows = rows.filter(row => files.has(row));
+  }
   else if (pending) {
     const paths = new Set(group.pending.map((row) => row.path));
     rows = rows.filter((row) => paths.has(row.path));
@@ -174,14 +235,14 @@ function renderConsole(group, drawerFolder) {
 function renderFlow({ immediate = false, revealRoute = false } = {}) {
   // Keep the native drag source and its drop targets mounted during a rescan.
   if ($('flow-mode').classList.contains('dragging')) return;
-  const snap = state.snapshots.inbox;
+  const snap = inboxSnapshot();
   const watch = snap?.watch || [];
   const multi = watch.length > 1;
   const denied = snap?.deniedWatches || [];
   const offline = snap?.offlineWatches || [];
   const message = $('flow-message');
   const unavailable = !multi && sourceDenied(snap) && !state.filtered.length;
-  const pendingLoad = !snap?.scannedAt;
+  const pendingLoad = !snap?.scannedAt && !snap?.partial;
   const cloudFolder = watch.find((path) => path.includes('/Mobile Documents/com~apple~CloudDocs'));
   message.hidden = !unavailable && !pendingLoad;
   $('flow-stage').classList.toggle('has-message', !message.hidden);
@@ -195,7 +256,9 @@ function renderFlow({ immediate = false, revealRoute = false } = {}) {
   $('flow-info').closest('.flow-heading').hidden = !message.hidden;
   if (!routingGroup || routingSnapshot !== snap) {
     routingSnapshot = snap;
-    routingGroup = flow.collect(snap?.rows || [], watch, state.boardTargets);
+    const targets = new Set(state.boardTargets);
+    if (state.flowFolder) targets.add(state.flowFolder);
+    routingGroup = flow.collect(snap?.rows || [], watch, targets);
   }
   if (state.source && routingRows !== state.rows) {
     routingRows = state.rows;
@@ -208,6 +271,8 @@ function renderFlow({ immediate = false, revealRoute = false } = {}) {
   const drawerFolder = destination ? {
     path: destination.path,
     rows: scope.list.find((folder) => folder.path === destination.path)?.rows || [],
+  } : message.hidden && state.flowDrawer === 'pending' && scope.pending.length ? {
+    path: 'pending', rows: scope.pending, scope: state.source ? flow.sourceLabel(state.source, watch) : '全部来源',
   } : null;
   if (!drawerFolder) state.flowDrawer = null;
   flow.render({ group, watch, source: state.source, pending: scope.pending.length, denied, offline,
@@ -220,26 +285,22 @@ function renderFlow({ immediate = false, revealRoute = false } = {}) {
     && folder.rows.includes(file));
   const path = route?.path || (file && scope.pending.includes(file) ? 'pending' : null);
   flow.selectRoute(path ? { path, origin: file.origin } : null, {
-    reveal: revealRoute, source: state.source, target: state.flowFolder,
+    reveal: revealRoute, source: state.source, target: state.flowFolder || (state.flowPending ? 'pending' : null),
   });
 }
 
 function setFlowDrawer(path) {
   const previous = state.flowDrawer;
-  state.flowDrawer = path;
-  if (path) {
-    const selected = flowRow();
-    const currentRoute = selected?.routeGroup;
-    if (path !== currentRoute) state.flowSelected = null;
-    state.flowFolder = path;
-    state.flowPending = false;
+  if (path) changeSource('', { target: path, drawer: path });
+  else {
+    state.flowDrawer = null;
+    folderTree.hide();
+    renderFlow();
   }
-  folderTree.hide();
-  renderFlow();
   if (state.flowDrawer) {
     $('flow-file-drawer').querySelector('[data-action="flow-close-files"]').focus({ preventScroll: true });
   } else if (previous) {
-    $('flow-destinations').querySelector('[data-action="flow-drawer"][data-value="' + CSS.escape(previous) + '"]')
+    $('flow-stage').querySelector('[data-action="flow-drawer"][data-value="' + CSS.escape(previous) + '"]')
       ?.focus({ preventScroll: true });
   }
 }
@@ -262,11 +323,11 @@ function applySnapshot(view, data) {
 }
 
 function refresh() {
-  if (!bridge || document.hidden) return Promise.resolve();
+  if (!bridge || (document.hidden && state.view !== 'inbox' && !editing.size)) return Promise.resolve();
   refreshRequested = true;
   if (!refreshTask) {
     refreshTask = (async () => {
-      while (refreshRequested && !document.hidden) {
+      while (refreshRequested && (!document.hidden || state.view === 'inbox' || editing.size)) {
         refreshRequested = false;
         const view = state.view;
         try {
@@ -371,13 +432,13 @@ function updateInboxActions() {
   state.archiveSelection = rows.filter((row) => row.archiveDest)
     .map((row) => ({ path: row.path, dest: row.archiveDest, version: row.version }));
   state.suggestionCount = rows.filter((row) => !['skipped', 'held'].includes(row.state)
-    && !row.moving && !row.assigned && row.suggestion).length;
+    && !row.saving && !row.moving && !row.assigned && row.suggestion).length;
   $('assign-all').title = state.suggestionCount ? '手动采纳 ' + ui.integer(state.suggestionCount) + ' 项建议' : '手动采纳建议';
   updateArchiveAction();
 }
 
 function renderInbox() {
-  const snap = state.snapshots.inbox;
+  const snap = inboxSnapshot();
   const sources = snap?.watch || [];
   if (snap && !sources.includes(state.source)) state.source = '';
   const picker = $('watch-source');
@@ -423,7 +484,7 @@ function filterList({ reset = false } = {}) {
   }
   if (!available.has(state.selectionAnchor)) state.selectionAnchor = state.selected;
   updateInboxActions();
-  const snap = state.snapshots.inbox;
+  const snap = inboxSnapshot();
   const empty = $('list-empty');
   const emptyState = state.filtered.length === 0;
   list.hidden = emptyState;
@@ -656,25 +717,14 @@ async function pickFolder(row) {
   return selection?.startsWith('folder-') ? known[Number(selection.slice(7))] : null;
 }
 
+// Assigning changes the file route only. The user controls which folder the console shows.
 async function assign(row, folder, useSuggestion = false) {
   if (!row || !folder) return;
-  const payload = { path: row.path, dest: folder };
-  const result = await (useSuggestion ? bridge.acceptSuggestion(payload) : bridge.assign(payload));
-  await refresh();
-  notify(result.status === 'assigned' ? '已指定归档去向' : '已取消指定');
+  const payload = { path: row.path, dest: folder, version: row.version };
+  const result = await editFile(row, folder, () =>
+    useSuggestion ? bridge.acceptSuggestion(payload) : bridge.assign(payload));
+  if (state.mode !== 'flow') notify(result.status === 'assigned' ? '已指定归档去向' : '已取消指定');
   return result;
-}
-
-async function assignFlow(row, folder) {
-  const keepSelected = state.flowSelected === row.path;
-  const result = await assign(row, folder);
-  if (result?.status !== 'assigned' || state.view !== 'inbox' || state.mode !== 'flow') return;
-  if (!flowRow(row.path)) return;
-  state.flowSelected = keepSelected ? row.path : null;
-  state.flowPending = false;
-  const target = flowRow(row.path).routeGroup || folder;
-  state.flowFolder = target;
-  renderFlow({ immediate: true, revealRoute: keepSelected });
 }
 
 async function previewArchive() {
@@ -740,8 +790,7 @@ async function trashFile(row, { direct = false } = {}) {
       [cancel, confirm('移到废纸篓', { danger: true })]);
     if (choice !== 'confirm') return;
   }
-  const result = await bridge.trash([row.path]);
-  await refresh();
+  const result = await editFile(row, null, () => bridge.trash([row.path], row.version));
   notify(result.count ? '已移到废纸篓' : '未能移到废纸篓', !result.count);
 }
 
@@ -782,8 +831,7 @@ async function createFolder(row) {
   });
   if (!name) return;
   const folder = await bridge.mkdir({ parent, name });
-  if (row && needsHydration(row)) return moveCloudFile(row, folder);
-  await assignFlow(row, folder);
+  await assign(row, folder);
 }
 
 function withFlowFile(label, callback) {
@@ -797,10 +845,6 @@ function downloadCloud(path) {
     await bridge.downloadCloud(path);
     notify('已请求下载到本地');
   });
-}
-
-function needsHydration(row) {
-  return row.state === 'cloud' || row.cloudFolder;
 }
 
 async function moveCloudFile(row, folder) {
@@ -836,7 +880,7 @@ async function handle(action, control) {
   switch (action) {
     case 'download-cloud': return downloadCloud(value);
     case 'move-cloud-picker':
-      if (row?.state === 'cloud') return moveCloudFile(row, await bridge.pickDir());
+      if (row?.state === 'cloud' || row?.cloudFolder) return moveCloudFile(row, await bridge.pickDir());
       return;
     case 'activity-tab':
       state.activityTab = value;
@@ -880,26 +924,16 @@ async function handle(action, control) {
         notify('已移除监视位置');
       });
     case 'flow-all-sources':
-    case 'flow-select-source': return changeSource(value || '', { showAll: true });
-    case 'flow-source':
-    case 'flow-pending':
-      state.flowSelected = null;
-      state.flowFolder = null;
-      state.flowPending = action === 'flow-pending';
-      folderTree.hide();
-      return renderFlow();
-    case 'flow-target':
-      state.flowSelected = null;
-      state.flowFolder = state.flowFolder === value ? null : value;
-      state.flowPending = !state.flowFolder;
-      folderTree.hide();
-      return renderFlow();
+    case 'flow-source': return changeSource('');
+    case 'flow-select-source': return changeSource(state.source === value ? '' : value);
+    case 'flow-pending': return changeSource('', { target: state.flowPending ? null : 'pending' });
+    case 'flow-target': return changeSource('', { target: state.flowFolder === value ? null : value });
     case 'flow-drawer':
       return setFlowDrawer(state.flowDrawer === value ? null : value);
     case 'flow-close-files':
       return setFlowDrawer(null);
     case 'flow-open-folder':
-      if (state.flowDrawer) return bridge.openPath(state.flowDrawer);
+      if (state.flowDrawer && state.flowDrawer !== 'pending') return bridge.openPath(state.flowDrawer);
       return;
     case 'screen-file':
       if (state.mode === 'list') return openInList(value);
@@ -917,7 +951,7 @@ async function handle(action, control) {
       return folderTree.hide({ focus: true });
     case 'flow-subfolder':
       folderTree.hide();
-      return withFlowFile('正在保存去向…', (item) => needsHydration(item) ? moveCloudFile(item, value) : assignFlow(item, value));
+      return withFlowFile('正在保存去向…', (item) => assign(item, value));
     case 'flow-preview':
       return showFilePreview(flowRow(value));
     case 'frequent':
@@ -926,13 +960,16 @@ async function handle(action, control) {
     case 'board-remove':
       folderTree.hide();
       if (action === 'board-add') state.boardTargets.add(value);
-      else state.boardTargets.delete(value);
+      else {
+        state.boardTargets.delete(value);
+        if (state.flowFolder === value) state.flowFolder = state.flowDrawer = null;
+      }
       routingGroup = null;
       renderFlow({ immediate: true });
       if (action === 'board-add') flow.revealTarget(value);
       return;
     case 'flow-pick':
-      return withFlowFile('正在选择去向…', async (file) => needsHydration(file) ? moveCloudFile(file, await bridge.pickDir()) : assignFlow(file, await bridge.pickDir()));
+      return withFlowFile('正在选择去向…', async (file) => assign(file, await bridge.pickDir()));
     case 'flow-create':
       return withFlowFile('正在新建文件夹…', createFolder);
     case 'flow-trash':
@@ -965,7 +1002,7 @@ async function handle(action, control) {
     case 'assign-recent':
       return withAction('正在保存去向…', () => assign(row, value));
     case 'unassign':
-      return withAction('正在取消指定…', () => assign(row, row?.path.slice(0, row.path.lastIndexOf('/'))));
+      return withAction('正在取消指定…', () => assign(row, row?.origin));
     case 'preview-file':
       return showFilePreview(row);
     case 'folder-menu': {
@@ -1025,14 +1062,20 @@ async function handle(action, control) {
   }
 }
 
-function changeSource(source, { showAll = false } = {}) {
+// A source shows every outgoing route. A destination spans all sources.
+function changeSource(source, { target = null, drawer = null } = {}) {
   folderTree.hide();
+  if (state.mode === 'flow') {
+    state.filter = 'active';
+    updateFilters();
+  }
   state.source = source;
   localStorage.setItem('ff-inbox-source', source);
   state.flowSelected = null;
-  state.flowFolder = null;
-  state.flowDrawer = null;
-  state.flowPending = !showAll;
+  if (state.flowFolder && state.flowFolder !== target) routingGroup = null;
+  state.flowFolder = target === 'pending' ? null : target;
+  state.flowPending = target === 'pending';
+  state.flowDrawer = drawer;
   state.selection.clear();
   state.selected = state.selectionAnchor = state.rangeBase = null;
   list.scrollTop = 0;
@@ -1095,8 +1138,9 @@ document.addEventListener('contextmenu', async (event) => {
     if (action === 'download') return downloadCloud(file);
     if (action === 'cloud-trash') return withAction('正在准备移动…', () => trashFile(row, { direct: true }));
     await withAction('正在处理文件…', async () => {
-      const out = await bridge.reviewFile({ path: file, action, version: row.version });
-      await refresh();
+      const commit = () => bridge.reviewFile({ path: file, action, version: row.version });
+      const out = action === 'trash' ? await editFile(row, null, commit) : await commit();
+      if (action !== 'trash') await refresh();
       if (action === 'trash' && !out.count) throw new Error('无法移到废纸篓');
       notify({ ignore: '已忽略', hold: '已保留 30 天', resume: '已恢复整理', trash: '已移到废纸篓' }[action]);
     });
@@ -1168,13 +1212,7 @@ $('inspector').addEventListener('drop', async (event) => {
   if (!drop || !row) return;
   event.preventDefault();
   drop.classList.remove('drag-over');
-  if (needsHydration(row)) {
-    try { await moveCloudFile(row, drop.dataset.drop || await bridge.pickDir()); }
-    catch (error) { notify(error.message, true); }
-    return;
-  }
-  if (!drop.dataset.drop) return;
-  withAction('正在保存去向…', () => assign(row, drop.dataset.drop));
+  withAction('正在保存去向…', async () => assign(row, drop.dataset.drop || await bridge.pickDir()));
 });
 
 const sidebarToggle = $('sidebar-toggle');
@@ -1218,7 +1256,7 @@ function showSidebar(expanded, { animate = false } = {}) {
     { transform: 'translateX(' + start + 'px)' }, { transform: 'translateX(' + end + 'px)' },
   ], timing);
   const motion = [slide(sidebar, previousLeft - windowLeft, expanded ? 0 : -sidebarWidth)];
-  if (state.view !== 'settings') {
+  if (!toolbarTitle.closest('.toolbar').hidden) {
     const style = getComputedStyle(appWindow);
     const inset = parseFloat(style.getPropertyValue('--window-inset'));
     const leading = parseFloat(style.getPropertyValue('--titlebar-leading')) + 10;
@@ -1326,7 +1364,7 @@ inbox.addEventListener('dragstart', (event) => {
   const card = event.target.closest('[data-flow-file][draggable]');
   if (state.mode !== 'flow' || !card || !event.dataTransfer) return;
   draggedRow = flowRow(card.dataset.flowFile);
-  if (!draggedRow) { event.preventDefault(); return; }
+  if (!draggedRow || draggedRow.saving) { event.preventDefault(); return; }
   draggedCard = card;
   event.dataTransfer.setData(dragType, card.dataset.flowFile);
   event.dataTransfer.effectAllowed = 'move';
@@ -1356,7 +1394,7 @@ inbox.addEventListener('dragleave', (event) => {
 inbox.addEventListener('drop', (event) => {
   if (!draggedCard || event.dataTransfer.getData(dragType) !== draggedRow?.path) return;
   const row = flowRow(draggedRow.path);
-  if (!row || row.identity !== draggedRow.identity || row.review || row.moving || row.state === 'skipped') {
+  if (!row || row.identity !== draggedRow.identity || row.version !== draggedRow.version || row.review || row.moving || row.state === 'skipped') {
     event.preventDefault();
     endFlowDrag();
     notify('文件已变化，请重新选择', true);
@@ -1370,18 +1408,12 @@ inbox.addEventListener('drop', (event) => {
   const action = target.dataset.flowDrop;
   const folderValue = target.dataset.value;
   const folder = folderValue && row.routeGroup === folderValue ? row.dest || row.suggestion || folderValue : folderValue;
-  if (needsHydration(row)) {
-    if (action === 'folder') return moveCloudFile(row, folder);
-    if (action === 'pick') return withAction('正在选择去向…', async () => moveCloudFile(row, await bridge.pickDir()));
-    if (action === 'create') return withAction('正在新建文件夹…', () => createFolder(row));
-    if (action === 'trash') return withAction('正在准备移动…', () => trashFile(row, { direct: true }));
-  }
   if (action === 'folder' || action === 'source') {
-    if (action === 'folder') flow.fly(sourceCard, target, row.name);
-    const destination = action === 'folder' ? folder : row.path.slice(0, row.path.lastIndexOf('/'));
-    withAction('正在保存去向…', () => assignFlow(row, destination));
+    flow.fly(sourceCard, target, row.name);
+    const destination = action === 'folder' ? folder : row.origin;
+    withAction('正在保存去向…', () => assign(row, destination));
   } else if (action === 'pick') {
-    withAction('正在选择去向…', async () => assignFlow(row, await bridge.pickDir()));
+    withAction('正在选择去向…', async () => assign(row, await bridge.pickDir()));
   } else if (action === 'create') {
     withAction('正在新建文件夹…', () => createFolder(row));
   } else if (action === 'trash') {
@@ -1487,13 +1519,12 @@ if (bridge) {
     go('inbox');
     await refresh();
     if (state.view !== 'inbox') return;
-    if (state.source) changeSource('');
     if (state.mode !== 'flow') setMode('flow');
     setFlowDrawer(target.folder);
   });
   bridge.onArchiveMoved(({ items, total, automatic }) => {
     if (document.hidden) return;
-    flow.archived((items || []).filter((item) => !state.source || item.src.slice(0, item.src.lastIndexOf('/')) === state.source));
+    flow.archived((items || []).filter((item) => !state.source || ui.parentPath(item.src) === state.source));
     if (automatic) notify('已自动归档 ' + total + ' 项');
   });
   bridge.onChange(refresh);

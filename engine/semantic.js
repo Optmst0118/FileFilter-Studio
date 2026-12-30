@@ -33,6 +33,7 @@ class Semantic {
   constructor(engine) {
     this.engine = engine;
     this.cache = this.loadCache();
+    this.inFlight = new Map();
     this.profileTexts = new Map();   // dir -> text
     this.disabled = false;
     this.lastError = null;
@@ -78,6 +79,13 @@ class Semantic {
     const k = embedder.key(text);
     const hit = this.cache[k];
     if (hit && Array.isArray(hit.v) && hit.v.length === 384 && hit.v.every(Number.isFinite)) return hit.v;
+    if (this.inFlight.has(k)) return this.inFlight.get(k);
+    const pending = this.computeVector(k, text).finally(() => this.inFlight.delete(k));
+    this.inFlight.set(k, pending);
+    return pending;
+  }
+
+  async computeVector(k, text) {
     let v;
     try { v = await embedder.embed(text); } catch (err) {
       this.disabled = true;
@@ -94,7 +102,8 @@ class Semantic {
    * 文件夹画像：文件夹名 +（课程文件夹）课程名与 syllabus 关键词 +（非空时）里面已有文件的文件名。
    * 三路信息进同一段文本，向量同时承载「名字语义」和「内容语义」。
    */
-  profileText(dir) {
+  async profileText(dir) {
+    const generation = this.engine.classifications;
     const hit = this.profileTexts.get(dir);
     if (hit) return hit;
     const base = path.basename(dir);
@@ -114,7 +123,7 @@ class Semantic {
     }
 
     try {
-      const names = fs.readdirSync(dir, { withFileTypes: true })
+      const names = (await fs.promises.readdir(dir, { withFileTypes: true }))
         .filter((e) => e.isFile() && !e.name.startsWith('.') && !e.name.startsWith('._'))
         .slice(0, SAMPLE_FILES)
         .map((e) => cleanName(e.name));
@@ -122,25 +131,30 @@ class Semantic {
     } catch (_) { /* 读不了就只靠名字 */ }
 
     const text = parts.join(' | ');
-    this.profileTexts.set(dir, text);
+    if (generation === this.engine.classifications) this.profileTexts.set(dir, text);
     return text;
   }
 
-  candidateDirs() {
+  async candidateDirs() {
     const out = new Set();
     const e = this.engine;
     const watched = new Set(e.watchDirs());
     const add = (dir) => {
       if (watched.has(dir) || isProtectedPackage(dir, e.cfg.guards) || /\/(待分类|待归类|未匹配)\/?$/.test(dir)
         || !e.destinationGroup(dir)) return;
-      try { if (fs.statSync(dir).isDirectory()) out.add(dir); } catch (_) {}
+      out.add(dir);
     };
     for (const sample of e.state.examples) add(sample.dest);
     for (const t of Object.keys(e.state.targets || {})) add(t);
-    for (const g of e.groups()) for (const d of g.dirs) add(d);
+    for (const g of await e.groups()) for (const d of g.dirs) add(d);
     const od = e.expand(e.cfg.paths.onedrive);
     for (const folder of Object.values(e.cfg.courses || {})) add(path.join(od, 'Courses', folder));
-    return [...out].slice(0, MAX_CANDIDATES);
+    const candidates = [];
+    for (const dir of out) {
+      try { if ((await fs.promises.stat(dir)).isDirectory()) candidates.push(dir); } catch (_) {}
+      if (candidates.length === MAX_CANDIDATES) break;
+    }
+    return candidates;
   }
 
   async remember(file, name, dest) {
@@ -163,13 +177,14 @@ class Semantic {
     return this.engine.state.examples.map(({ key, name, dest, at, hasContent }) => ({ key, name, dest, at, hasContent }));
   }
 
-  prepareScan() {
-    const candidates = this.ready() ? this.candidateDirs() : [];
-    const stamp = candidates.map((dir) => {
-      let st;
-      try { st = fs.statSync(dir); } catch (_) { /* 目录可能刚被移走 */ }
+  async prepareScan() {
+    const generation = this.engine.classifications;
+    const candidates = this.ready() ? await this.candidateDirs() : [];
+    const stamp = await Promise.all(candidates.map(async dir => {
+      const st = await fs.promises.stat(dir).catch(() => null);
       return [dir, st?.ino, st?.mtimeMs];
-    });
+    }));
+    if (generation !== this.engine.classifications) return false;
     const next = JSON.stringify(stamp);
     if (next === this.directoryStamp) return false;
     this.directoryStamp = next;
@@ -211,7 +226,7 @@ class Semantic {
     const input = (vector) => Array.isArray(vector) ? Float64Array.from(vector) : undefined;
     const candidates = [];
     for (const dir of dirs) {
-      const vector = await this.vector(this.profileText(dir));
+      const vector = await this.vector(await this.profileText(dir));
       if (!vector) continue;
       candidates.push({
         dir, folder: path.basename(dir), profile: input(vector),

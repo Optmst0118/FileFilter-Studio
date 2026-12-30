@@ -70,7 +70,17 @@ body { background: transparent; }
 :is(.search-box:focus-within, .drop-target:is(:hover, .drag-over), .continuous-rim:focus-visible) { --rim-color: var(--blue); }
 .screen-file:focus-visible { --rim-color: #f4bd98; outline: none; }
 
-:root .continuous-rim { border-color: transparent; }
+/* Keep the clip as the single outer edge. Square inset shadows and borders
+   otherwise end abruptly where the rounded shoulder starts. */
+:root .continuous-rim { border-color: transparent !important; }
+:root .settings-card.continuous-rim { --rim-color: var(--line); }
+:root .continuous-rim:is(.flow-source, .flow-target, .flow-pending, .folder-tree,
+  .hardware-key, .hardware-keybed, .instrument-screen, .flow-file-drawer, .workbench-recess) {
+  box-shadow: none !important;
+}
+.continuous-rim:is(.flow-source, .flow-target, .flow-pending, .hardware-key)::before {
+  background: linear-gradient(180deg, #ffffff30, transparent 35%, transparent 65%, #0000001a), var(--rim-color);
+}
 .continuous-rim::before {
   --continuous-layer-inset: inherit;
   content: "";
@@ -79,9 +89,12 @@ body { background: transparent; }
   inset: var(--continuous-layer-inset, 0);
   pointer-events: none;
   background: var(--rim-color);
-  mask-image: var(--continuous-stroke, none);
-  mask-size: 100% 100%;
-  mask-repeat: no-repeat;
+  clip-path: var(--continuous-stroke);
+
 }
 
 :is(.sidebar-bottom button, .hardware-key, .flow-source, .flow-target, .flow-pending):focus-visible { outline-offset: -4px; }
+
+/* The outer clip already contains the contents. A second padding-box clip
+   would cut off the rim on straight edges, leaving only the corners. */
+:is(.instrument-screen, .sheet).continuous-rim { overflow: visible; }

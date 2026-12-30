@@ -1,6 +1,9 @@
 'use strict';
 
-(() => {
+// Show the CSS surfaces and interactive controls before compiling WebGL shaders.
+requestAnimationFrame(() => requestIdleCallback(startMetal, { timeout: 750 }));
+
+function startMetal() {
   const root = document.documentElement;
   const page = document.getElementById('inbox');
   const atlas = document.createElement('canvas');
@@ -193,6 +196,7 @@
   let light;
   let cameraMoving = false;
   let sidebarMoving = false;
+  let dragging = false;
   let settleCamera;
 
   function compile(type, source) {
@@ -225,7 +229,7 @@
   }
 
   function request() {
-    if (!frame && !cameraMoving && !sidebarMoving && !document.hidden && !page.hidden && !gl.isContextLost()) frame = requestAnimationFrame(draw);
+    if (!frame && !dragging && !cameraMoving && !sidebarMoving && !document.hidden && !page.hidden && !gl.isContextLost()) frame = requestAnimationFrame(draw);
   }
 
   function invalidate() {
@@ -301,7 +305,7 @@
 
   function draw() {
     frame = 0;
-    if (cameraMoving || sidebarMoving || document.hidden || page.hidden || gl.isContextLost()) return;
+    if (dragging || cameraMoving || sidebarMoving || document.hidden || page.hidden || gl.isContextLost()) return;
     if (geometryDirty) measure();
     if (!surfaces.length) return;
     const [targetX, targetY] = target || [innerWidth * .25, innerHeight * .16];
@@ -363,6 +367,16 @@
       invalidate();
     }, 110);
   });
+  // Moving the connector and drag ghost does not need a full lighting pass.
+  page.addEventListener('dragstart', event => { dragging = !event.defaultPrevented; });
+  function resumeLighting() {
+    if (!dragging) return;
+    dragging = false;
+    invalidate();
+  }
+  window.addEventListener('dragend', resumeLighting, true);
+  window.addEventListener('drop', resumeLighting, true);
+  window.addEventListener('blur', resumeLighting);
   document.addEventListener('sidebar-motion-start', () => { sidebarMoving = true; });
   document.addEventListener('sidebar-motion-end', () => {
     sidebarMoving = false;
@@ -392,4 +406,4 @@
     try { setup(); invalidate(); } catch (_) { /* Keep the CSS finish. */ }
   });
   request();
-})();
+}

@@ -29,7 +29,7 @@ contextBridge.exposeInMainWorld('ff', {
   assign: (payload) => unwrap(ipcRenderer.invoke('ff:assign', payload)),
   acceptSuggestion: (payload) => unwrap(ipcRenderer.invoke('ff:accept-suggestion', payload)),
   assignAll: (source, selected) => unwrap(ipcRenderer.invoke('ff:assignAll', source, selected)),
-  trash: (paths) => unwrap(ipcRenderer.invoke('ff:trash', paths)),
+  trash: (paths, version) => unwrap(ipcRenderer.invoke('ff:trash', paths, version)),
   mkdir: (payload) => unwrap(ipcRenderer.invoke('ff:mkdir', payload)),
   pickDir: () => unwrap(ipcRenderer.invoke('ff:pick-dir')),
   archivePreview: (source) => unwrap(ipcRenderer.invoke('ff:archive-preview', source)),

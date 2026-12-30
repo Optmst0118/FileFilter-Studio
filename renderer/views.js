@@ -9,12 +9,19 @@ const ui = (() => {
 
   const glyph = (name, extra = '') => '<span class="symbol i-' + name + ' ' + extra + '" aria-hidden="true"></span>';
   const sourceLabels = {
-    lexicon: '课程词表', model: '语义模型', rule: '文件规则', code: '课程编号', 'course-terms': '自定义关键词',
+    lexicon: '课程词表', model: '语义模型', rule: '文件规则', code: '课程编号', 'course-terms': '内置课程词',
   };
   const fileKind = (row) => row.isDir ? '文件夹' : (/\.([^./]+)$/.exec(row.name)?.[1].toUpperCase() || '文件');
-  const leaf = (p) => String(p || '').split('/').filter(Boolean).at(-1) || '';
-  const shortPath = (p) => String(p || '').replace(/^\/Users\/[^/]+(?=\/|$)/, '~')
-    .replace(/^~\/Library\/CloudStorage\/OneDrive-[^/]+(?=\/|$)/, 'OneDrive');
+  const leaf = (p) => String(p || '').split(/[\\/]+/).filter(Boolean).at(-1) || '';
+  function parentPath(path) {
+    const i = path.startsWith('/') ? path.lastIndexOf('/') : Math.max(path.lastIndexOf('/'), path.lastIndexOf('\\'));
+    if (i < 0) return '';
+    return path.slice(0, i === 0 || (i === 2 && path[1] === ':') ? i + 1 : i);
+  }
+  const shortPath = (p) => String(p || '')
+    .replace(/^\/Users\/[^/]+(?=\/|$)/, '~')
+    .replace(/^[A-Za-z]:[\\/]Users[\\/][^\\/]+(?=[\\/]|$)/, '~')
+    .replace(/^~[\\/]Library[\\/]CloudStorage[\\/]OneDrive-[^\\/]+(?=[\\/]|$)/, 'OneDrive');
   const integer = (n) => Number(n || 0).toLocaleString('zh-CN');
 
   function iconButton(action, icon, label, classes = '', value = null) {
@@ -94,6 +101,7 @@ const ui = (() => {
     const title = row.assigned || row.adopted ? '归档去向' : row.suggestion ? '建议去向' : '归档去向';
     const tools = '<div class="inspector-tools">'
       + (cloud ? iconButton('download-cloud', 'cloud', '下载到本地', '', row.path) : '')
+      + (cloudDrop ? iconButton('move-cloud-picker', 'open', '下载并立即移动…') : '')
       + (row.isDir
         ? iconButton('folder-menu', 'ellipsis', '文件夹菜单')
         : iconButton('preview-file', 'scan', '预览文件（空格）')
@@ -169,7 +177,7 @@ const ui = (() => {
       channels: '<div class="channel-grid">'
         + channel('课程词表', 'book', lexiconChecked, lexiconUsed, total,
           courses ? courses + ' 门课程 · ' + integer(data.syllabus.total) + ' 个关键词' : '未建立课程词表',
-          '统计当前收件箱。浅色表示分析后未用于建议的文件，深色表示词表实际提供了去向。自定义关键词与课程编号单独归类。')
+          '统计当前收件箱。浅色表示分析后未用于建议的文件，深色表示词表实际提供了去向。内置课程词与课程编号单独归类。')
         + channel('语义模型', 'model', modelCompared, modelUsed, total, modelStatus[modelState] || '模型暂不可用',
           '比较文件和目标文件夹的相似度。共分析包含没有形成建议的文件。一个文件可能同时经过词表和模型。')
         + '</div>',
@@ -209,7 +217,7 @@ const ui = (() => {
   function evidence(data) {
     const lexical = data.lexical.map((result) => {
       const scale = Math.max(1, result.score, result.threshold || 0) * 1.12;
-      const label = result.synthetic ? '自定义关键词' : result.scope === 'content' ? '正文' : '文件名';
+      const label = result.synthetic ? '内置课程词' : result.scope === 'content' ? '正文' : '文件名';
       const resultText = result.accepted ? '已命中' : (reasons[result.reason] || '未采用');
       const total = result.threshold ? result.score.toFixed(1) + ' / ' + result.threshold.toFixed(1) + ' 分' : '';
       const marker = result.threshold ? '<i title="采用线" style="left:' + percent(result.threshold, scale) + '%"></i>' : '';
@@ -266,13 +274,12 @@ const ui = (() => {
     };
     const folder = (path, name, icon = 'folder') => '<span class="receipt-endpoint" title="' + esc(path || name) + '">'
       + glyph(icon) + '<span>' + esc(name) + '</span></span>';
-    const parent = (path) => path.slice(0, path.lastIndexOf('/')) || '/';
-    const groups = Map.groupBy(details, (item) => JSON.stringify([parent(item.source), item.trash ? null : item.destination && parent(item.destination),
+    const groups = Map.groupBy(details, (item) => JSON.stringify([parentPath(item.source), item.trash ? null : item.destination && parentPath(item.destination),
       item.trash]));
     const lanes = [...groups.values()].map((items) => {
       const first = items[0];
-      const from = parent(first.source);
-      const to = first.destination && parent(first.destination);
+      const from = parentPath(first.source);
+      const to = first.destination && parentPath(first.destination);
       return '<section class="receipt-lane"><div class="receipt-route">'
         + folder(from, leaf(from)) + glyph('chevron')
         + (first.trash ? folder(null, '废纸篓', 'trash') : folder(to, to ? leaf(to) : '原位置'))
@@ -332,7 +339,7 @@ const ui = (() => {
       + '</div>').join('');
     return section('通用', settingRow('外观', themeControl)
       + settingRow('登录时启动', toggle('launch', s.login_installed), { id: 'launch' })
-      + settingRow('在 Dock 中显示图标', toggle('dock', s.show_dock), { id: 'dock' }))
+      + (s.supports_dock === false ? '' : settingRow('在 Dock 中显示图标', toggle('dock', s.show_dock), { id: 'dock' })))
       + section('监视位置', locations, iconButton('watch-add', 'folder-plus', '添加监视文件夹…'))
       + section('归档', settingRow('暂存天数', input('days', s.staging_days, 0, 3650, 1, '保存暂存天数'), { id: 'days' })
         + settingRow('自动采纳建议', toggle('auto-adopt', s.auto_adopt), { id: 'auto-adopt', help: '匹配成功后先确定去向，点击一键归档时移动文件。' })
@@ -353,6 +360,6 @@ const ui = (() => {
       + rows + '</tbody></table>';
   }
 
-  return { esc, glyph, fileIcon, empty, button, iconButton, leaf, shortPath, integer, fileRow, fileStatus, inspector, inspectorStack, recognition,
+  return { esc, glyph, fileIcon, empty, button, iconButton, leaf, parentPath, shortPath, integer, fileRow, fileStatus, inspector, inspectorStack, recognition,
     courseLibrary, activity, settings, evidence, archive };
 })();

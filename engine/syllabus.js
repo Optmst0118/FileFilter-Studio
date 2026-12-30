@@ -370,26 +370,26 @@ function buildCourse(code, folder, docs) {
 /* —— 发现 syllabus —— */
 const RANK = /syllab|outline|大纲/i;
 
-function discover(cfg) {
+async function discover(cfg) {
   const base = path.join(expand(cfg.paths.onedrive), 'Courses');
   const out = new Map();
   for (const [code, folder] of Object.entries(cfg.courses || {})) {
     const root = path.join(base, folder);
     const hits = [];
-    const walk = (dir, depth) => {
+    const walk = async (dir, depth) => {
       if (depth > 2) return;
       let ents = [];
-      try { ents = fs.readdirSync(dir, { withFileTypes: true }); } catch (err) {
+      try { ents = await fs.promises.readdir(dir, { withFileTypes: true }); } catch (err) {
         if (err.code !== 'ENOENT') record('syllabus.directory', err);
         return;
       }
       for (const e of ents) {
         if (e.name.startsWith('.') || e.name === 'Icon' || e.name === 'node_modules') continue;
         const p = path.join(dir, e.name);
-        if (e.isDirectory()) { walk(p, depth + 1); continue; }
+        if (e.isDirectory()) { await walk(p, depth + 1); continue; }
         if (!/\.(pdf|docx|txt|md)$/i.test(e.name) || !RANK.test(e.name)) continue;
         let st;
-        try { st = fs.statSync(p); } catch (_) { continue; }
+        try { st = await fs.promises.stat(p); } catch (_) { continue; }
         if (!st.size || st.blocks === 0) continue;          // 云占位符不碰
         let rank = 10 - depth;
         if (/previous|archive|old/i.test(p)) rank -= 6;
@@ -398,7 +398,7 @@ function discover(cfg) {
         hits.push({ path: p, name: e.name, size: st.size, mtime: Math.floor(st.mtimeMs / 1000), rank });
       }
     };
-    walk(root, 0);
+    await walk(root, 0);
     hits.sort((a, b) => b.rank - a.rank);
     // 同一个文件在两层目录里各有一份副本时只算一次
     const seen = new Set();
@@ -438,15 +438,15 @@ class Syllabus {
     return this.index;
   }
 
-  stale() {
+  async stale() {
     if (!this.index) return true;
     let found;
-    try { found = discover(this.cfg); } catch (err) { record('syllabus.discover', err); return false; }
+    try { found = await discover(this.cfg); } catch (err) { record('syllabus.discover', err); return false; }
     return this.stamp(found) !== this.index.stamp;
   }
 
   async build({ onProgress } = {}) {
-    const found = discover(this.cfg);
+    const found = await discover(this.cfg);
     const courses = {};
     let i = 0;
     for (const [code, files] of found) {

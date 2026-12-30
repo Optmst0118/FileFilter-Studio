@@ -13,7 +13,7 @@ const continuousCorners = (() => {
   ].join(',');
   const rimmed = [
     '.instrument', '.instrument-screen', '.workbench-shell', '.workbench-recess', '.hardware-key', '.hardware-keybed',
-    '.flow-source', '.flow-target', '.flow-pending', '.folder-tree', '.sheet',
+    '.flow-source', '.flow-target', '.flow-pending', '.folder-tree', '.sheet', '.settings-card',
     '.button', '.icon-button', '.file-row', '.search-box', '.drop-target', '.insight-rank', '.folder-list button',
     '.flow-folder-field', '.notice', '.segmented button', '.screen-file', '.flow-file-drawer',
   ].join(',');
@@ -31,7 +31,7 @@ const continuousCorners = (() => {
   const curve = [3 * handle - 3 * shoulder + peak, 3 * shoulder - 6 * handle, 3 * handle, midpointY];
   const measured = new WeakMap();
 
-  function outline(width, height, radius) {
+  function outline(width, height, radius, inset = 0) {
     const limit = Math.min(width / 2, height / 2, radius);
     const corners = [
       (x, y, r) => [width - r + x, y],
@@ -41,7 +41,7 @@ const continuousCorners = (() => {
     ];
     return corners.map((rotate, index) => {
       const r = limit;
-      const point = (x, y) => rotate(x * r, y * r, r).join(' ');
+      const point = (x, y) => rotate(x * r, y * r, r).map(v => Math.round((v + inset) * 10000) / 10000).join(' ');
       const start = (index === 0 ? 'M' : 'L') + point(0, 0);
       if (!r) return start;
       return start + ' C' + [point(handle, 0), point(shoulder, 0), point(peak, midpointY)].join(' ')
@@ -57,13 +57,14 @@ const continuousCorners = (() => {
     return { width, height, radius };
   }
 
-  function insetRim(path, width, height, radius, line) {
-    const inner = outline(width - 2 * line, height - 2 * line, Math.max(0, radius - line));
-    return '<svg xmlns="http://www.w3.org/2000/svg" preserveAspectRatio="none" viewBox="0 0 ' + width + ' ' + height + '">'
-      + '<mask id="rim-cut" maskUnits="userSpaceOnUse" x="0" y="0" width="' + width + '" height="' + height + '">'
-      + '<rect width="100%" height="100%" fill="white"/><path fill="black" d="' + inner
-      + '" transform="translate(' + line + ' ' + line + ')"/></mask>'
-      + '<path fill="white" mask="url(#rim-cut)" d="' + path + '"/></svg>';
+  function insetRim(width, height, radius, line) {
+    // The parent clips the outer edge exactly once. Cut the inside out in the
+    // same CSS coordinate system, without rounding through an SVG texture.
+    const inset = Math.min(line, width / 2, height / 2);
+    // Match the diagonal distance to the thickness on the straight sides.
+    const innerRadius = Math.max(0, radius - inset * (1 - Math.SQRT1_2) / midpointY);
+    const inner = outline(width - 2 * inset, height - 2 * inset, innerRadius, inset);
+    return 'path(evenodd, "M-2 -2 H' + (width + 2) + ' V' + (height + 2) + ' H-2 Z ' + inner + '")';
   }
 
   const observer = new ResizeObserver((entries) => {
@@ -87,8 +88,7 @@ const continuousCorners = (() => {
       update.borders = ['Top', 'Right', 'Bottom', 'Left'].map((edge) => parseFloat(style['border' + edge + 'Width']) || 0);
       const rim = key + ':' + line;
       if (!strokes.has(rim)) {
-        const svg = insetRim(path, width, height, radius, line);
-        strokes.set(rim, 'url("data:image/svg+xml,' + encodeURIComponent(svg) + '")');
+        strokes.set(rim, insetRim(width, height, radius, line));
       }
       update.stroke = strokes.get(rim);
     }

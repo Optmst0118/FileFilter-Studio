@@ -1,12 +1,16 @@
 # FileFilter Studio
 
+<img src="assets/icon-1024.png" width="96" alt="Orange layered funnel application icon">
+
+**Current source: 1.1.0 (build 4).** See the [verified development history](CHANGELOG.md).
+
 [简体中文](README.zh-CN.md) · [Design](docs/design.md) · [Development history](CHANGELOG.md) · [Privacy](SECURITY.md)
 
 FileFilter Studio is a macOS inbox for downloaded files. Review where a batch will go, drag exceptions to another folder, then archive the batch. The history view lets you inspect a move and undo it when the destination still matches the receipt.
 
 ![Routing board with 14 synthetic files and four destinations](docs/board.png)
 
-The screenshot uses the actual renderer with sample data. The interface is in Chinese.
+The earlier 1.0.0 screenshot uses the actual renderer with sample data. The interface is in Chinese.
 
 ## Try it locally
 
